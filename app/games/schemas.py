@@ -4,7 +4,7 @@ from urllib.parse import urlsplit
 from pydantic import Field, model_validator
 from app.exams.schemas import Strict
 
-Kind = Literal['matching', 'memory', 'quiz', 'true_false', 'sorting', 'wheel', 'number_line', 'fractions', 'maze']
+Kind = Literal['matching', 'memory', 'quiz', 'true_false', 'sorting', 'wheel', 'number_line', 'fractions', 'maze', 'fraction_lab', 'area_lab', 'balance_lab', 'motion_lab', 'ratio_lab', 'function_lab', 'angle_lab', 'probability_lab']
 
 
 def number(value):
@@ -49,9 +49,32 @@ class Item(Strict):
         return self
 
 
+LAB_KINDS = {'fraction_lab', 'area_lab', 'balance_lab', 'motion_lab', 'ratio_lab', 'function_lab', 'angle_lab', 'probability_lab'}
+
+
+class Simulation(Strict):
+    numerator: int = Field(default=2, ge=0, le=12)
+    denominator: int = Field(default=3, ge=1, le=12)
+    width: int = Field(default=4, ge=1, le=8)
+    height: int = Field(default=3, ge=1, le=8)
+    unknown: int = Field(default=3, ge=1, le=10)
+    coefficient: int = Field(default=2, ge=1, le=3)
+    constant: int = Field(default=2, ge=0, le=6)
+    start: int = Field(default=-3, ge=-10, le=10)
+    destination: int = Field(default=5, ge=-10, le=10)
+    red: int = Field(default=2, ge=1, le=6)
+    blue: int = Field(default=3, ge=1, le=6)
+    slope: int = Field(default=2, ge=-3, le=3)
+    intercept: int = Field(default=1, ge=-5, le=5)
+    angle: int = Field(default=60, ge=10, le=170)
+    trials: int = Field(default=30, ge=10, le=200)
+    allow_explore: bool = True
+
+
 class DraftGame(Strict):
     schema_version: Literal[1] = 1
     kind: Kind = 'matching'
+    simulation: Simulation | None = None
     instructions: str = Field(default='', max_length=2000)
     settings: Settings = Field(default_factory=Settings)
     items: list[Item] = Field(default_factory=list, max_length=20)
@@ -69,6 +92,13 @@ class DraftGame(Strict):
 class Game(DraftGame):
     @model_validator(mode='after')
     def playable(self):
+        if self.kind in LAB_KINDS:
+            if self.simulation is None: raise ValueError('إعدادات المحاكاة مطلوبة')
+            if self.kind == 'fraction_lab' and self.simulation.numerator > self.simulation.denominator:
+                raise ValueError('البسط لا يتجاوز المقام')
+            if self.kind == 'motion_lab' and self.simulation.start == self.simulation.destination:
+                raise ValueError('نقطة الوصول يجب أن تختلف عن البداية')
+            return self
         if not self.items: raise ValueError('أضف عنصرًا واحدًا على الأقل')
         if self.kind in ('matching', 'memory'):
             if not 2 <= len(self.items) <= 12: raise ValueError('المطابقة والذاكرة تحتاجان 2 إلى 12 زوجًا')
