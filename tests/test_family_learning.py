@@ -138,4 +138,4 @@ def test_config_rejects_example_key():
     from app.core.config import Settings
     from pydantic import ValidationError
     with pytest.raises(ValidationError):
-        Settings(DATABASE_URL="sqlite://", JWT_SECRET_KEY="CHANGE_ME_generate_a_new_random_secret", _env_file=None)
+        Settings(DATABASE_URL="sqlite://", JWT_SECRET_KEY="its_fake", _env_file=None)
