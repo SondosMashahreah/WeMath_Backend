@@ -7,6 +7,10 @@ from typing import Literal
 
 from app.core.config import settings
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 
 router = APIRouter(
     prefix="/api/ai",
@@ -84,16 +88,38 @@ async def chat_with_ai(data: AIChatRequest):
 
             response.raise_for_status()
 
-    except httpx.TimeoutException:
+    except httpx.TimeoutException as exc:
+        logger.error(
+            "n8n webhook timeout: %s",
+            str(exc),
+        )
+
         raise HTTPException(
             status_code=504,
-            detail="AI response timed out",
+            detail="AI service timed out",
         ) from None
 
-    except httpx.HTTPError:
+    except httpx.HTTPStatusError as exc:
+        logger.error(
+            "n8n returned HTTP %s: %s",
+            exc.response.status_code,
+            exc.response.text[:1000],
+        )
+
         raise HTTPException(
             status_code=502,
-            detail="AI service is temporarily unavailable",
+            detail="AI service returned an HTTP error",
+        ) from None
+
+    except httpx.RequestError as exc:
+        logger.error(
+            "Could not connect to n8n: %s",
+            repr(exc),
+        )
+
+        raise HTTPException(
+            status_code=502,
+            detail="Could not connect to AI service",
         ) from None
 
     try:
