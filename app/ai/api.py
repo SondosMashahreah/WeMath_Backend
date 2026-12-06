@@ -138,6 +138,15 @@ async def chat_with_ai(data: AIChatRequest):
             detail="AI service returned an invalid response",
         )
 
-    return {
+    response_data = {
         "reply": reply.strip(),
     }
+
+    # اختياري: إذا أرجع n8n الحقل verdict ("yes" | "no") نمرّره للواجهة
+    # لتحريك Algo بدقة بدل الاعتماد على تحليل نص الرد.
+    verdict = result.get("verdict")
+
+    if verdict in ("yes", "no"):
+        response_data["verdict"] = verdict
+
+    return response_data
