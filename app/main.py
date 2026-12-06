@@ -20,6 +20,8 @@ from app.api.users import router as users_router
 from app.core.config import settings
 from app.db.database import engine
 
+from app.ai.api import router as ai_router
+
 
 app = FastAPI(
     title=settings.APP_NAME,
