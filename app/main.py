@@ -53,6 +53,7 @@ app.add_middleware(
 
 
 install_platform(app)
+app.include_router(ai_router)
 app.include_router(cms_router)
 app.include_router(games_router)
 app.include_router(media_router)

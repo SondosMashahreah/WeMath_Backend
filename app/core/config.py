@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     SMTP_FROM_EMAIL: str = "noreply@wemath.local"
     SMTP_FROM_NAME: str = "WE MATH"
 
+    N8N_WEBHOOK_URL: str | None = None
+    N8N_WEBHOOK_SECRET: str | None = None
+
     @field_validator("JWT_SECRET_KEY")
     @classmethod
     def reject_example_key(cls, value):
@@ -44,6 +47,8 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    
 
 
 settings = Settings()
