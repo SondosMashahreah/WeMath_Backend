@@ -99,7 +99,7 @@ def publish(db, row):
             db.add(resource)
         resource.lesson_id, resource.resource_type = data["lesson_id"], row.module
         resource.payload = {"content_id": row.id, "title": row.title, "text": data["body"], "url": data["source_url"] or None,
-                            "attachments": data["attachments"], "questions": data["questions"], "media": data.get("media", []), "game": data.get("game")}
+                            "learning_goal": data.get("learning_goal", ""), "hints": data.get("hints", []), "completion_message": data.get("completion_message", ""), "attachments": data["attachments"], "questions": data["questions"], "media": data.get("media", []), "game": data.get("game")}
     else:
         key = row.source_entry_id or f"cms-{row.id}"
         entry = db.get(PlatformEntry, key)

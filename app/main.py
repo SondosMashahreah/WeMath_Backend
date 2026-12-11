@@ -1,3 +1,4 @@
+from app.activities.api import router as activities_router
 from time import perf_counter
 
 from fastapi import FastAPI
@@ -66,6 +67,7 @@ app.include_router(users_router)
 app.include_router(curriculum_router)
 app.include_router(family_router)
 app.include_router(learning_router)
+app.include_router(activities_router)
 
 
 @app.exception_handler(DomainError)

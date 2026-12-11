@@ -61,6 +61,15 @@ class MediaReference(Strict):
 
 
 class Payload(Strict):
+    learning_goal: str = Field(default='', max_length=500)
+    hints: list[str] = Field(default_factory=list, max_length=3)
+    completion_message: str = Field(default='', max_length=500)
+
+    @model_validator(mode='after')
+    def hint_lengths(self):
+        if any(len(hint)>500 for hint in self.hints): raise ValueError('التلميح أطول من 500 حرف')
+        return self
+
     game: DraftGame | None = None
     media: list[MediaReference] = Field(default_factory=list, max_length=20)
     summary: str = Field(default="", max_length=500)

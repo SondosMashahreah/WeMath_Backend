@@ -27,7 +27,7 @@ def lesson_resources(db: Session, student_id: int, lesson_id: str):
     lesson = student_lesson(db, student_id, lesson_id)
     book = lesson.unit.book
     return {"id": lesson.id, "title": lesson.title, "unit_title": lesson.unit.title,
-            "book": {"id": book.id, "title": book.title, "source_url": book.source_url, "period_label": book.period_label, "classification_label": book.classification_label},
+            "book": {"grade": book.grade, "id": book.id, "title": book.title, "source_url": book.source_url, "period_label": book.period_label, "classification_label": book.classification_label},
             "resources": live_resources(db, lesson_id, for_lesson(lesson_id))}
 
 
