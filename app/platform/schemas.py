@@ -62,6 +62,7 @@ class ArchiveWrite(StrictModel):
 class CompetitionWrite(StrictModel):
     id: str = Field(min_length=1, max_length=80, pattern=r"^[a-z0-9_-]+$")
     category: Literal["scientific", "international"]
+    competition_key: Literal["local-inclusive-math-tools", "local-math-tools", "local-super-pi"] | None = None
     title: str = Field(min_length=2, max_length=180)
     summary: str = Field(min_length=2, max_length=500)
     body: str = Field(min_length=2, max_length=30000)

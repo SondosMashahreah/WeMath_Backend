@@ -1,4 +1,5 @@
 from typing import Literal
+from datetime import date
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from fastapi.responses import JSONResponse
@@ -7,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.auth.dependencies import require_roles
 from app.db.database import get_db
 from . import assistant, auth, notifications, service
+from .competition_calendar import read_competition_calendar
 from .domain import PlatformError, SECTIONS
 from .schemas import ArchiveWrite, AssistantRequest, CompetitionWrite, Credentials, DocumentWrite, TeacherRegister
 
@@ -29,6 +31,19 @@ def entries(section: str, category: str | None = None, archived: bool = False,
 @router.get("/entries/{entry_id}")
 def entry(entry_id: str, db: Session = Depends(get_db)):
     return service.get_entry(db, entry_id)
+
+
+@router.get("/competitions/calendar")
+def competition_calendar(
+    competition_id: Literal["local-inclusive-math-tools", "local-math-tools", "local-super-pi"],
+    month: str = Query(pattern=r"^(19|20|21)\d{2}-(0[1-9]|1[0-2])$"),
+    mode: Literal["month", "day", "upcoming", "past", "undated"] = "month",
+    day: date | None = None,
+    offset: int = Query(default=0, ge=0, le=100000),
+    q: str = Query(default="", max_length=100),
+    db: Session = Depends(get_db),
+):
+    return read_competition_calendar(db, competition_id, month, mode, day, offset, q)
 
 
 @router.post("/competitions", status_code=201)

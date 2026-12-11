@@ -73,6 +73,7 @@ def save_competition(db, data, publisher_id):
     row.is_demo = False
     row.activity = None
     row.details = {
+        "competition_key": data.competition_key,
         "organizer": data.organizer, "audience": data.audience, "location": data.location,
         "registration_start": data.registration_start.isoformat() if data.registration_start else None,
         "registration_end": data.registration_end.isoformat() if data.registration_end else None,
