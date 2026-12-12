@@ -5,6 +5,7 @@ from time import perf_counter
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from app.domain.learning import DomainError
+from app.api.studio import router as studio_router
 from app.api.family import router as family_router
 from app.api.learning import router as learning_router
 from fastapi.middleware.cors import CORSMiddleware
@@ -67,6 +68,7 @@ app.include_router(auth_router)
 app.include_router(users_router)
 app.include_router(curriculum_router)
 app.include_router(family_router)
+app.include_router(studio_router)
 app.include_router(learning_router)
 app.include_router(activities_router)
 

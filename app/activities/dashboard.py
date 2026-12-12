@@ -1,7 +1,7 @@
 """Read-only student dashboard, derived from current published content and private attempts."""
 from collections import defaultdict
 from fastapi import Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, inspect
 from sqlalchemy.orm import defer
 from app.activities.api import router, student, digest
 from app.db.database import get_db
@@ -14,7 +14,16 @@ from app.games.models import TeacherGame
 
 @router.get('/dashboard')
 def dashboard(user=Depends(student), db=Depends(get_db)):
-    return learning_dashboard(db, user.id)
+    dashboard_data = learning_dashboard(db, user.id)
+    if inspect(db.connection()).has_table('studio_recipients'):
+        from app.models.studio import Classroom, Recipient, Task
+        dashboard_data['assignments_available'] = bool(db.scalar(
+            select(Recipient.task).join(Task, Task.id == Recipient.task)
+            .join(Classroom, Classroom.id == Task.room)
+            .where(Recipient.learner == user.id, Task.cancelled.is_(False),
+                   Classroom.archived.is_(False), Classroom.book_id.in_(
+                       [u['book_id'] for u in dashboard_data['units']])).limit(1)))
+    return dashboard_data
 
 
 def learning_dashboard(db, student_id, *, family_view=None):
