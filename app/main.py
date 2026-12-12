@@ -1,4 +1,5 @@
 from app.activities.api import router as activities_router
+import app.activities.dashboard  # Registers the student dashboard on the activity router.
 from time import perf_counter
 
 from fastapi import FastAPI
