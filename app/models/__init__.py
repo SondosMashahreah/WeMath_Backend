@@ -12,3 +12,5 @@ from app.games.models import TeacherGame
 from app.models.activity import ActivityAttempt
 
 from app.models.studio import Classroom, Member, Task, Recipient
+
+from app.models.insights import StudentSignal, NoticeRead
