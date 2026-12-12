@@ -14,7 +14,11 @@ from app.games.models import TeacherGame
 
 @router.get('/dashboard')
 def dashboard(user=Depends(student), db=Depends(get_db)):
-    profile=db.get(StudentProfile,user.id)
+    return learning_dashboard(db, user.id)
+
+
+def learning_dashboard(db, student_id, *, family_view=None):
+    profile=db.get(StudentProfile,student_id)
     if not profile or not profile.grade or profile.grade in (11,12) and not profile.track:
         raise HTTPException(409,'أكمل صفك ومسارك الدراسي أولًا')
     lessons=db.execute(select(CurriculumLesson,CurriculumUnit,CurriculumBook)
@@ -31,7 +35,7 @@ def dashboard(user=Depends(student), db=Depends(get_db)):
         for game in db.scalars(select(TeacherGame).options(defer(TeacherGame.game)).where(TeacherGame.published_lesson_id.in_(context),TeacherGame.published_payload.is_not(None)).order_by(TeacherGame.id)):
             if not game.published_payload:continue
             published[(game.published_lesson_id,'game',str(game.published_payload['content_id']))]=game.published_payload
-    attempts=db.scalars(select(ActivityAttempt).options(defer(ActivityAttempt.checkpoint)).where(ActivityAttempt.student_id==user.id,ActivityAttempt.lesson_id.in_(context))
+    attempts=db.scalars(select(ActivityAttempt).options(defer(ActivityAttempt.checkpoint)).where(ActivityAttempt.student_id==student_id,ActivityAttempt.lesson_id.in_(context))
         .order_by(ActivityAttempt.started_at.desc(),ActivityAttempt.id.desc())).all() if context else []
     latest={};achieved={};seconds=0;attempt_count=0
     for row in attempts:
@@ -40,7 +44,7 @@ def dashboard(user=Depends(student), db=Depends(get_db)):
         latest.setdefault(key,row)
         if row.status=='completed' and row.content_revision==digest(published[key]):achieved.setdefault(key,row)
         seconds+=row.active_seconds;attempt_count+=1
-    progress={p.lesson_id:p for p in db.scalars(select(LessonProgress).where(LessonProgress.student_id==user.id,LessonProgress.lesson_id.in_(context)))} if context else {}
+    progress={p.lesson_id:p for p in db.scalars(select(LessonProgress).where(LessonProgress.student_id==student_id,LessonProgress.lesson_id.in_(context)))} if context else {}
     cards=[];achievements=[];counts=defaultdict(lambda:{'published':0,'completed':0});topics={}
     for key,item in published.items():
         lesson_id,kind,resource_key=key;l,u,b=context[lesson_id];row=latest.get(key)
@@ -71,6 +75,10 @@ def dashboard(user=Depends(student), db=Depends(get_db)):
         unit['items'].append({'id':l.id,'title':l.title,'status':progress[l.id].status if l.id in progress else 'new'})
         unit['lessons']+=1
         unit['lessons_completed']+=bool(progress.get(l.id) and progress[l.id].status=='completed')
+    if family_view:
+        from app.activities.family_report import family_report
+        return family_report(context, published, attempts, progress, list(units.values()),
+                             list(topics.values()), seconds, family_view)
     return {'grade':profile.grade,'track':profile.track,
         'summary':{'published':len(cards),'completed':len(completed),'in_progress':len(resume),'attempts':attempt_count,'active_seconds':seconds,
             'lessons':len(lessons),'lessons_completed':sum(u['lessons_completed'] for u in units.values())},
