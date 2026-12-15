@@ -1,4 +1,5 @@
 """Private, versioned practice checkpoints. Completion is not a mastery claim."""
+from app.activities.lesson_map import percent
 import hashlib
 import json
 import uuid
@@ -81,8 +82,9 @@ def resource(db,user_id,lesson_id,activity,key):
     return item,digest(item)
 
 
-def payload(row):
-    return {key:getattr(row,key) for key in ('id','lesson_id','activity','resource_key','content_revision','title','status','version','checkpoint','active_seconds','hints_used','interactions','result','started_at','updated_at','completed_at')}
+def payload(row, item=None):
+    progress = {'percent': percent(row, item)} if item is not None else {}
+    return progress | {key:getattr(row,key) for key in ('id','lesson_id','activity','resource_key','content_revision','title','status','version','checkpoint','active_seconds','hints_used','interactions','result','started_at','updated_at','completed_at')}
 
 
 def lock_student(db,user):
@@ -97,11 +99,11 @@ def start(data:Start,user=Depends(student),db=Depends(get_db)):
     if duplicate:
         if (duplicate.lesson_id,duplicate.activity,duplicate.resource_key)!=(data.lesson_id,data.activity,data.resource_key):raise HTTPException(409,'مفتاح الطلب مستخدم لنشاط آخر')
         if duplicate.content_revision!=revision:raise HTTPException(409,'تم تحديث المحتوى؛ أعد فتح النشاط')
-        return payload(duplicate)
+        return payload(duplicate, item)
     latest=db.scalar(select(ActivityAttempt).where(ActivityAttempt.student_id==user.id,ActivityAttempt.lesson_id==data.lesson_id,ActivityAttempt.activity==data.activity,ActivityAttempt.resource_key==data.resource_key).order_by(ActivityAttempt.started_at.desc(),ActivityAttempt.id.desc()).limit(1))
-    if latest and latest.content_revision==revision and not data.restart:return payload(latest)
+    if latest and latest.content_revision==revision and not data.restart:return payload(latest, item)
     row=ActivityAttempt(id=str(uuid.uuid4()),student_id=user.id,lesson_id=data.lesson_id,activity=data.activity,resource_key=data.resource_key,content_revision=revision,request_key=data.request_key,title=item.get('title','نشاط'),checkpoint={},started_at=datetime.now(timezone.utc),updated_at=datetime.now(timezone.utc))
-    db.add(row);db.commit();return payload(row) | {'content_changed':bool(latest and latest.content_revision!=revision)}
+    db.add(row);db.commit();return payload(row, item) | {'content_changed':bool(latest and latest.content_revision!=revision)}
 
 
 @router.put('/{attempt_id}')
@@ -114,7 +116,7 @@ def save(attempt_id:str,data:Save,user=Depends(student),db=Depends(get_db)):
     write_hash=digest(data.model_dump())
     if row.last_write_key==data.request_key:
         if row.last_write_hash!=write_hash:raise HTTPException(409,'محتوى الطلب المكرر مختلف')
-        return payload(row)
+        return payload(row, item)
     if row.version!=data.version:raise HTTPException(409,'عُدّلت المحاولة من نافذة أخرى؛ أعد تحميل النسخة المحفوظة')
     if row.status=='completed':raise HTTPException(409,'المحاولة مكتملة؛ ابدأ محاولة جديدة')
     now=datetime.now(timezone.utc);previous=row.updated_at.replace(tzinfo=timezone.utc) if row.updated_at.tzinfo is None else row.updated_at
@@ -134,7 +136,7 @@ def save(attempt_id:str,data:Save,user=Depends(student),db=Depends(get_db)):
             row.result={'score':score,'max_score':sum(q.get('points',1) for q in questions),'kind':'practice','mastery_assessed':False}
         else:row.result={'kind':'participation','mastery_assessed':False}
     row.updated_at=now;row.version+=1;row.last_write_key=data.request_key;row.last_write_hash=write_hash
-    db.commit();return payload(row)
+    db.commit();return payload(row, item)
 
 
 @router.get('/recent')

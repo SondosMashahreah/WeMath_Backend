@@ -73,3 +73,41 @@ def test_missing_migration_returns_actionable_503(client):
     with client.db_sessions() as db:ActivityAttempt.__table__.drop(db.get_bind())
     r=start(client,h,content['id']);assert r.status_code==503 and 'قاعدة البيانات' in r.json()['detail']
     assert client.get('/api/learning/lessons/lesson1-1',headers=h).status_code==200
+
+
+def test_lesson_progress_is_private_versioned_and_restartable(client):
+    admin, content, headers = fixture(client)
+    path = '/api/learning/lessons/lesson1-1'
+    def attempts(user=headers):
+        return client.get(path, headers=user).json()['attempts']
+    assert attempts() == []
+    row = start(client, headers, content['id']).json()
+    assert row['percent'] == 0
+    saved = save(client, headers, row).json()
+    assert attempts()[0]['percent'] == saved['percent'] == 99
+    assert 'checkpoint' not in attempts()[0]
+    assert attempts(student(client, 'different')) == []
+    assert save(client, headers, saved, complete=True).json()['percent'] == 100
+    assert attempts()[0]['percent'] == 100
+    start(client, headers, content['id'], restart=True)
+    assert len(attempts()) == 1 and attempts()[0]['percent'] == 0
+    edited = {k: content[k] for k in ('title', 'payload', 'workspace_id', 'module', 'version')}
+    edited['title'] = 'ورقة جديدة'
+    draft = client.put(f"/api/cms/content/{content['id']}", headers=admin, json=edited).json()
+    state(client, admin, draft, 'published')
+    assert attempts() == []
+
+
+def test_partial_progress_uses_saved_work_not_elapsed_time():
+    from types import SimpleNamespace
+    from app.activities.lesson_map import percent
+    row = SimpleNamespace(status='started', activity='film', checkpoint={'watched.source': 62})
+    assert percent(row, {'url': 'https://example.org/film.mp4'}) == 62
+    row.activity = 'game'
+    row.checkpoint = {'game.solved': [1, 2]}
+    assert percent(row, {'game': {'items': [{}, {}, {}]}}) == 66
+    row.checkpoint = {'answers': {'0': 0, '99': 1}}
+    assert percent(row, {'questions': [{}, {}]}) == 50
+    assert percent(row, {}) == 0
+    row.status = 'completed'
+    assert percent(row, {}) == 100

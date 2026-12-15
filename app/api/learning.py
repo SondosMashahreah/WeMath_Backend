@@ -23,7 +23,9 @@ def progress(student: User = Depends(student_user), db: Session = Depends(get_db
 
 @router.get("/lessons/{lesson_id}")
 def resources(lesson_id: str, student: User = Depends(student_user), db: Session = Depends(get_db)):
-    return lesson_resources(db, student.id, lesson_id)
+    from app.activities.lesson_map import lesson_map
+    lesson = lesson_resources(db, student.id, lesson_id)
+    return {**lesson, "attempts": lesson_map(db, student.id, lesson)}
 
 
 @router.put("/lessons/{lesson_id}/progress")
