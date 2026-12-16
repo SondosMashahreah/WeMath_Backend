@@ -98,7 +98,7 @@ def review(game_id:int,data:Transition,user=Depends(admin),db=Depends(get_db)):
 @router.get('/api/platform/teachers/game-sources')
 def sources(user=Depends(teacher_required),db=Depends(get_db)):
     # Membership checks still apply; being a teacher does not unlock private CMS banks.
-    return {'workspaces':[{'id':w.id,'name':w.name} for w in cms.accessible_workspaces(db,user) if w.active and ('quiz' in w.modules or cms.is_admin(db,user))]}
+    return {'workspaces':[{'id':w.id,'name':w.name} for w in cms.accessible_workspaces(db,user) if w.active and ('quiz' in cms.effective_modules(w) or cms.is_admin(db,user))]}
 
 
 @router.get('/api/platform/teachers/game-bank')

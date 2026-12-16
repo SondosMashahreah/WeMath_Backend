@@ -9,7 +9,7 @@ from app.auth.password import hash_password
 from app.db.database import get_db
 from app.models import Role, User, UserRole
 from . import service
-from .catalog import MODULES, blank_template
+from .catalog import MODULES, blank_template, MAIN, TEAM_MODULES, effective_modules
 from .models import Audit, Content, Membership, Workspace, StaffProfile
 from app.platform.models import PlatformEntry
 from .schemas import Payload, ContentWrite, StaffCreate, StaffUpdate, Transition, WorkspaceWrite
@@ -24,15 +24,34 @@ def staff(user=Depends(get_current_user), db=Depends(get_db)):
 
 
 def workspace_payload(db, row):
-    return {"id": row.id, "name": row.name, "team_type": row.team_type, "modules": row.modules, "can_publish": row.can_publish,
+    return {"id": row.id, "name": row.name, "team_type": row.team_type, "modules": effective_modules(row), "can_publish": row.can_publish,
             "active": row.active, "version": row.version,
             "member_ids": list(db.scalars(select(Membership.user_id).where(Membership.workspace_id == row.id)))}
 
 
 @router.get("/me")
 def me(user=Depends(staff), db: Session = Depends(get_db)):
-    return {"id": user.id, "name": user.full_name, "is_admin": service.is_admin(db, user),
-            "workspaces": [workspace_payload(db, row) for row in service.accessible_workspaces(db, user)], "modules": MODULES}
+    is_admin = service.is_admin(db, user)
+    boards = [workspace_payload(db, row) for row in service.accessible_workspaces(db, user)]
+    allowed = {key for board in boards for key in board["modules"]}
+    return {"id": user.id, "name": user.full_name, "is_admin": is_admin,
+            "workspaces": boards, "team_modules": TEAM_MODULES if is_admin else {},
+            "modules": {k: v for k, v in MODULES.items() if is_admin or k in allowed}}
+
+
+@router.post("/main-workspace")
+def main_workspace(user=Depends(admin), db: Session = Depends(get_db)):
+    # Serialize first use across admins on PostgreSQL, reusing the existing CMS tables.
+    db.scalar(select(Role).where(Role.name == "admin").with_for_update())
+    row = db.scalar(select(Workspace).where(Workspace.team_type == MAIN))
+    if row is None:
+        row = Workspace(name="لوحتي", team_type=MAIN, modules=list(MODULES),
+                        active=True, can_publish=True)
+        db.add(row)
+        db.flush()
+        service.audit(db, user, "workspace.save", row.id)
+        db.commit()
+    return workspace_payload(db, row)
 
 
 @router.get("/templates/{module}")
@@ -47,7 +66,12 @@ def template(module: str, workspace_id: int, user=Depends(staff), db: Session = 
 def list_staff(include_teachers: bool = False, team_type: Literal["students", "teachers", "other"] | None = None, q: str = Query("", max_length=100), offset: int = Query(0, ge=0), user=Depends(admin), db: Session = Depends(get_db)):
     filters = [Role.name.in_(["content_editor", "teacher"] if include_teachers else ["content_editor"]), or_(User.full_name.icontains(q, autoescape=True), User.username.icontains(q, autoescape=True))]
     if team_type:
-        filters.append(User.id.in_(select(StaffProfile.user_id).where(StaffProfile.team_type == team_type)) if team_type != "other" else ~User.id.in_(select(StaffProfile.user_id).where(StaffProfile.team_type != "other")))
+        matches = User.id.in_(select(StaffProfile.user_id).where(StaffProfile.team_type == team_type))
+        if team_type == "other":
+            matches = ~User.id.in_(select(StaffProfile.user_id).where(StaffProfile.team_type != "other"))
+        if include_teachers and team_type != "other":
+            matches = or_(matches, Role.name == "teacher")
+        filters.append(matches)
     statement = select(User).join(UserRole).join(Role).where(*filters).distinct()
     total = db.scalar(select(func.count()).select_from(statement.subquery()))
     rows = db.scalars(statement.order_by(User.id).offset(offset).limit(50)).all()
@@ -101,11 +125,16 @@ def update_staff(staff_id: int, data: StaffUpdate, user=Depends(admin), db: Sess
 
 
 def save_workspace(db, user, data, row):
+    if row.team_type == MAIN:
+        raise HTTPException(403, "لوحة الإدارة لا تُسند إلى الفرق")
     service.check_version(row, data.version) if row.id else None
     for member in set(data.member_ids):
         person = db.get(User, member)
         if not person or not {"content_editor", "teacher"}.intersection(service.get_user_roles(db, member)):
             raise HTTPException(422, "اختر حسابات إدخال بيانات أو معلمين موجودة")
+        scope = service.staff_scope(db, member)
+        if scope and scope != data.team_type:
+            raise HTTPException(422, "اختاري أعضاء من نوع الفريق نفسه")
     if row.id:
         row.version += 1
         db.execute(delete(Membership).where(Membership.workspace_id == row.id))
@@ -143,8 +172,10 @@ def list_content(team_type: Literal["students", "teachers", "other"] | None = No
     if workspace_id is not None:
         service.workspace_access(db, user, workspace_id, module)
         workspaces = [row for row in workspaces if row.id == workspace_id]
-    allowed = [(Content.workspace_id == row.id) if service.is_admin(db, user) else ((Content.workspace_id == row.id) & Content.module.in_(row.modules)) for row in workspaces]
-    filters = [or_(*allowed) if allowed else Content.id == -1]
+    is_admin = service.is_admin(db, user)
+    allowed = [(Content.workspace_id == row.id) if is_admin else
+               ((Content.workspace_id == row.id) & Content.module.in_(effective_modules(row))) for row in workspaces]
+    filters = [or_(*allowed) if allowed else Content.id == -1, Content.module.in_(MODULES)]
     if module:
         filters.append(Content.module == module)
     if status:
@@ -159,7 +190,7 @@ def list_content(team_type: Literal["students", "teachers", "other"] | None = No
 
 def new_content(db, user, data):
     workspace = service.workspace_access(db, user, data.workspace_id, data.module)
-    if data.module not in workspace.modules:
+    if data.module not in effective_modules(workspace):
         raise HTTPException(422, "أضيفي القسم إلى اللوحة قبل إدخال محتواه")
     from .media import validate_media
     validate_media(db, data.workspace_id, data.module, data.payload.model_dump())
@@ -261,7 +292,9 @@ def adopt(data: Adopt, user=Depends(admin), db: Session = Depends(get_db)):
         raise HTTPException(404, "المادة غير موجودة")
     if db.scalar(select(Content.id).where(Content.source_entry_id == entry.id)):
         raise HTTPException(409, "هذه المادة موجودة في لوحة الإدارة بالفعل")
-    service.workspace_access(db, user, data.workspace_id, entry.section)
+    board = service.workspace_access(db, user, data.workspace_id, entry.section)
+    if entry.section not in effective_modules(board):
+        raise HTTPException(422, "القسم غير متاح لهذه اللوحة")
     details = entry.details or {}
     try:
         payload = Payload(questions=(entry.activity or {}).get("questions", []), summary=entry.summary, body=entry.body, source_url=entry.source_url or "", category=entry.category,

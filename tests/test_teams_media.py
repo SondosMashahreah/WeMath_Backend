@@ -2,17 +2,17 @@ import pytest
 from sqlalchemy import select
 from app.models import User
 from app.cms.models import StaffProfile, MediaAsset
-from app.cms.catalog import MODULES
+from app.cms.catalog import TEAM_MODULES
 from app.cms.invitations import invitation_preview
 from app.core.config import settings
-from test_cms import account, setup, create, state, PASSWORD
+from test_cms import other_team, account, setup, create, state, PASSWORD
 
 PNG = b'\x89PNG\r\n\x1a\n' + b'initial-test-content'
 MP4 = b'\x00\x00\x00\x18ftypisom' + b'\x00' * 12
 
 
 @pytest.mark.parametrize('kind', ['students', 'teachers', 'other'])
-def test_create_team_defaults_all_modules_email_and_disabled_invitation(client, kind, monkeypatch):
+def test_create_team_defaults_scoped_modules_email_and_disabled_invitation(client, kind, monkeypatch):
     import smtplib
     monkeypatch.setattr(smtplib, 'SMTP', lambda *a, **k: pytest.fail('Email must remain disabled'))
     admin = account(client, 'admin', True)
@@ -25,7 +25,7 @@ def test_create_team_defaults_all_modules_email_and_disabled_invitation(client, 
     staff = {'Authorization': 'Bearer ' + token}
     profile = client.get('/api/cms/me', headers=staff).json()
     workspace = profile['workspaces'][0]
-    assert set(workspace['modules']) == set(MODULES) and workspace['team_type'] == kind
+    assert set(workspace['modules']) == set(TEAM_MODULES[kind]) and workspace['team_type'] == kind
     assert not workspace['can_publish'] and not profile['is_admin']
     assert client.get('/api/cms/staff', headers=staff).status_code == 403
     assert client.get(f'/api/cms/staff?team_type={kind}', headers=admin).json()['total'] == 1
@@ -44,7 +44,7 @@ def upload(client, headers, workspace, module='story_video', content=PNG):
 
 
 def test_media_scoping_publication_snapshot_withdrawal_and_ranges(client):
-    admin, editor, workspace, _ = setup(client, ['story_video', 'film', 'worksheet', 'initiatives'], True)
+    admin, editor, workspace, _ = setup(client, ['story_video', 'film', 'worksheet'], True)
     other = client.post('/api/cms/workspaces', headers=admin, json={'name': 'آخر', 'modules': ['story_video']}).json()
     response = upload(client, editor, workspace)
     assert response.status_code == 201, response.text
@@ -89,7 +89,7 @@ def test_formats_size_quota_and_module_rules(client, monkeypatch):
 
 
 def test_worksheet_questions_and_image_and_initiative_video(client):
-    _, editor, workspace, _ = setup(client, ['worksheet', 'initiatives'], True)
+    admin, editor, workspace, _ = setup(client, ['worksheet'], True)
     item = upload(client, editor, workspace, 'worksheet').json()
     ref = {'asset_id': item['asset_id'], 'kind': 'image', 'alt': '', 'caption': ''}
     row = create(client, editor, workspace, 'worksheet', media=[ref], questions=[{'prompt': '2>1', 'type': 'true_false', 'options': ['صح', 'خطأ'], 'correct': 0}])
@@ -97,6 +97,7 @@ def test_worksheet_questions_and_image_and_initiative_video(client):
     row['payload']['media'][0]['alt'] = 'رسم'
     changed = client.put(f"/api/cms/content/{row['id']}", headers=editor, json={k:row[k] for k in ('workspace_id','module','title','payload','version')}).json()
     assert state(client, editor, changed, 'published').status_code == 200
+    editor, workspace = other_team(client, admin, 'initiatives')
     video = upload(client, editor, workspace, 'initiatives', MP4).json()
     initiative = create(client, editor, workspace, 'initiatives', summary='مبادرة', category='schools', media=[{'asset_id': video['asset_id'], 'kind': 'video'}])
     assert state(client, editor, initiative, 'published').status_code == 200

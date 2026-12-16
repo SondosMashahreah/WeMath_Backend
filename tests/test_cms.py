@@ -20,13 +20,26 @@ def account(client, username, admin=False):
 
 def setup(client, modules=None, publish=False):
     admin = account(client, 'administrator', True)
-    response = client.post('/api/cms/staff', headers=admin, json={'email': 'editor@example.org', 'username': 'editor', 'full_name': 'مدخل بيانات', 'password': PASSWORD})
+    kind = 'other' if modules and modules[0] in ('workshops','competitions','initiatives') else 'students'
+    response = client.post('/api/cms/staff', headers=admin, json={'team_type':kind, 'email': 'editor@example.org', 'username': 'editor', 'full_name': 'مدخل بيانات', 'password': PASSWORD})
     assert response.status_code == 201, response.text
     editor_id = response.json()['id']
     editor = {'Authorization': 'Bearer ' + client.post('/api/auth/login', json={'username': 'editor', 'password': PASSWORD}).json()['access_token']}
     response = client.post('/api/cms/workspaces', headers=admin, json={'name': 'فريق الاختبارات', 'modules': modules or ['quiz', 'worksheet'], 'member_ids': [editor_id], 'can_publish': publish})
     assert response.status_code == 201, response.text
     return admin, editor, response.json(), editor_id
+
+
+def other_team(client, admin, module):
+    response = client.post('/api/cms/staff', headers=admin, json={
+        'email':'general@example.org','username':'general','full_name':'مدخل عام',
+        'password':PASSWORD, 'team_type':'other'})
+    uid = response.json()['id']
+    token = client.post('/api/auth/login', json={'username':'general','password':PASSWORD}).json()['access_token']
+    board = client.post('/api/cms/workspaces', headers=admin, json={
+        'name':'فريق عام','team_type':'other','modules':[module],'member_ids':[uid],'can_publish':True})
+    assert board.status_code == 201
+    return {'Authorization':'Bearer '+token}, board.json()
 
 
 def create(client, headers, workspace, module='worksheet', **payload):
@@ -132,13 +145,14 @@ def test_import_is_atomic_paginated_and_draft_only(client):
 
 
 def test_publishing_validates_quiz_lessons_categories_and_links(client):
-    admin, editor, workspace, _ = setup(client, ['quiz', 'workshops'], True)
+    admin, editor, workspace, _ = setup(client, ['quiz'], True)
     row = create(client, editor, workspace, 'quiz', lesson_id='does-not-exist')
     assert state(client, editor, row, 'published').status_code == 422
     row = create(client, editor, workspace, 'quiz', questions=[{'prompt': 'Question', 'options': ['a', 'b'], 'correct': 4}])
     assert state(client, editor, row, 'published').status_code == 422
-    row = create(client, editor, workspace, 'workshops', category='wrong')
-    assert state(client, editor, row, 'published').status_code == 422
+    other_editor, other = other_team(client, admin, 'workshops')
+    row = create(client, other_editor, other, 'workshops', category='wrong')
+    assert state(client, other_editor, row, 'published').status_code == 422
     response = client.post('/api/cms/content', headers=editor, json={'workspace_id': workspace['id'], 'module': 'quiz', 'title': 'unsafe url', 'payload': {'source_url': 'javascript:alert(1)'}})
     assert response.status_code == 422
 
@@ -179,3 +193,50 @@ def test_new_resource_buttons_record_progress_without_validation_errors(client, 
     response = client.put('/api/learning/lessons/lesson1-1/progress', headers=headers, json={'activity': activity})
     assert response.status_code == 200, response.text
     assert response.json()['last_activity'] == activity
+
+
+def test_admin_home_is_unique_private_and_has_all_nine_sections(client):
+    admin, editor, _, uid = setup(client)
+    path = '/api/cms/main-workspace'
+    assert client.post(path, headers=editor).status_code == 403
+    home = client.post(path, headers=admin).json()
+    assert client.post(path, headers=admin).json()['id'] == home['id']
+    assert len(home['modules']) == 9 and 'teacher_resources' not in home['modules']
+    assert not home['member_ids']
+    assert client.put('/api/cms/workspaces/'+str(home['id']), headers=admin, json={
+        'version':1, 'modules':['quiz'], 'name':'بديل', 'member_ids':[uid]}).status_code == 403
+    for module in home['modules']:
+        row = create(client, admin, home, module)
+        assert client.get('/api/cms/content/'+str(row['id']), headers=editor).status_code == 403
+    assert client.get('/api/cms/content', headers=editor).json()['total'] == 0
+
+
+def test_scopes_apply_to_old_and_new_boards(client):
+    from app.cms.models import Workspace
+    admin, editor, board, uid = setup(client, ['competitions'])
+    assert client.post('/api/cms/workspaces', headers=admin, json={
+        'team_type':'teachers','name':'فريق المعلم','modules':['quiz'],'member_ids':[uid]}).status_code == 422
+    for kind, forbidden in [('other','film'),('teachers','initiatives'),('students','workshops'),('other','teacher_resources')]:
+        data = {'team_type':kind,'modules':[forbidden]}
+        assert client.post('/api/cms/workspaces', headers=admin, json={**data,'name':'قسم'}).status_code == 422
+        assert client.post('/api/cms/staff', headers=admin, json={**data,'username':'newuser','full_name':'عضو جديد',
+            'password':PASSWORD,'email':'new@example.org','create_workspace':True}).status_code == 422
+    with client.db_sessions() as db:
+        old = db.get(Workspace, board['id'])
+        old.team_type = 'students'
+        old.modules = ['worksheet']
+        db.commit()
+    row = create(client, admin, board, 'worksheet')
+    assert not client.get('/api/cms/me', headers=editor).json()['workspaces']
+    assert client.get('/api/cms/content/'+str(row['id']), headers=editor).status_code == 403
+    with client.db_sessions() as db:
+        old = db.get(Workspace, board['id'])
+        old.team_type = 'other'
+        old.modules = ['worksheet','quiz','teacher_resources','competitions']
+        db.commit()
+    profile = client.get('/api/cms/me', headers=editor).json()
+    assert list(profile['modules']) == profile['workspaces'][0]['modules'] == ['competitions']
+    assert client.get('/api/cms/content', headers=editor).json()['total'] == 0
+    assert client.get('/api/cms/content/'+str(row['id']), headers=editor).status_code == 403
+    assert client.get('/api/cms/content/'+str(row['id']), headers=admin).status_code == 200
+    assert client.get('/api/cms/templates/quiz?workspace_id='+str(board['id']), headers=editor).status_code == 403

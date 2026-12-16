@@ -5,8 +5,8 @@ from app.models import CurriculumLesson, User
 from app.platform.models import PlatformEntry
 from app.platform.schemas import AssessmentContent
 from app.services.auth_service import get_user_roles
-from .catalog import MODULES, RESOURCE_LABELS
-from .models import Audit, Content, Membership, PublishedResource, Workspace, PublishedMedia
+from .catalog import MODULES, RESOURCE_LABELS, MAIN, effective_modules
+from .models import Audit, Content, Membership, PublishedResource, Workspace, PublishedMedia, StaffProfile
 
 
 def is_admin(db, user):
@@ -18,10 +18,23 @@ def require_staff(db, user):
         raise HTTPException(403, "هذه اللوحة مخصصة لفريق إدارة المحتوى")
 
 
+def staff_scope(db, user_id):
+    profile = db.get(StaffProfile, user_id)
+    if profile:
+        return profile.team_type
+    # Pre-profile editors belong to the same fallback group as the staff directory.
+    return "other" if "content_editor" in get_user_roles(db, user_id) else None
+
+
 def accessible_workspaces(db, user):
     if is_admin(db, user):
         return list(db.scalars(select(Workspace).order_by(Workspace.id)))
-    return list(db.scalars(select(Workspace).join(Membership).where(Membership.user_id == user.id, Workspace.active.is_(True)).order_by(Workspace.id)))
+    scope = staff_scope(db, user.id)
+    query = select(Workspace).join(Membership).where(
+        Membership.user_id == user.id, Workspace.team_type != MAIN, Workspace.active.is_(True))
+    if scope:
+        query = query.where(Workspace.team_type == scope)
+    return list(db.scalars(query.order_by(Workspace.id)))
 
 
 def workspace_access(db, user, workspace_id, module=None, publish=False):
@@ -29,9 +42,12 @@ def workspace_access(db, user, workspace_id, module=None, publish=False):
     if workspace is None:
         raise HTTPException(404, "اللوحة غير موجودة")
     if not is_admin(db, user):
-        if not workspace.active or db.get(Membership, (workspace_id, user.id)) is None:
+        scope = staff_scope(db, user.id)
+        if (workspace.team_type == MAIN or not workspace.active
+                or (scope and scope != workspace.team_type)
+                or db.get(Membership, (workspace_id, user.id)) is None):
             raise HTTPException(403, "ليس لديك وصول إلى هذه اللوحة")
-        if module and module not in workspace.modules:
+        if module and module not in effective_modules(workspace):
             raise HTTPException(403, "القسم غير مسموح في هذه اللوحة")
         if publish and not workspace.can_publish:
             raise HTTPException(403, "النشر والأرشفة يحتاجان موافقة الأدمن")
@@ -41,7 +57,7 @@ def workspace_access(db, user, workspace_id, module=None, publish=False):
 def content_access(db, user, content_id, lock=False):
     statement = select(Content).where(Content.id == content_id)
     row = db.scalar(statement.with_for_update() if lock else statement)
-    if row is None:
+    if row is None or row.module not in MODULES:
         raise HTTPException(404, "المادة غير موجودة")
     workspace_access(db, user, row.workspace_id, row.module)
     return row

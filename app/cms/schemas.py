@@ -5,7 +5,7 @@ from datetime import date
 from urllib.parse import urlsplit
 from pydantic import BaseModel, EmailStr, ConfigDict, Field, field_validator, model_validator
 from app.schemas.auth import AccountCredentials
-from .catalog import MODULES
+from .catalog import MODULES, TEAM_MODULES
 
 
 class Strict(BaseModel):
@@ -15,7 +15,25 @@ class Strict(BaseModel):
 TeamType = Literal["students", "teachers", "other"]
 
 
+def validate_scope(kind, modules):
+    if not set(modules).issubset(TEAM_MODULES[kind]):
+        raise ValueError("اختاري أقسامًا متاحة لنوع الفريق فقط")
+
+
 class WorkspaceWrite(Strict):
+    @model_validator(mode="before")
+    @classmethod
+    def infer_old_client_scope(cls, data):
+        if isinstance(data, dict) and "team_type" not in data and isinstance(data.get("modules"), list):
+            if all(key in TEAM_MODULES["students"] for key in data["modules"]):
+                return {**data, "team_type": "students"}
+        return data
+
+    @model_validator(mode="after")
+    def scoped(self):
+        validate_scope(self.team_type, self.modules)
+        return self
+
     team_type: TeamType = "other"
     name: str = Field(min_length=2, max_length=150)
     modules: list[str] = Field(min_length=1, max_length=10)
@@ -33,10 +51,15 @@ class WorkspaceWrite(Strict):
 
 
 class StaffCreate(AccountCredentials):
+    @model_validator(mode="after")
+    def scoped(self):
+        validate_scope(self.team_type, self.modules)
+        return self
+
     email: EmailStr
     team_type: TeamType = "other"
     create_workspace: bool = False
-    modules: list[str] = Field(default_factory=lambda: list(MODULES), min_length=1, max_length=10)
+    modules: list[str] = Field(default_factory=lambda data: list(TEAM_MODULES[data["team_type"]]), min_length=1, max_length=10)
 
     @field_validator("modules")
     @classmethod
