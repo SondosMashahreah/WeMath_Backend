@@ -15,6 +15,7 @@ from app.activities.api import digest, Activity
 from app.models import User, CurriculumBook, CurriculumLesson, StudentProfile
 from app.models.activity import ActivityAttempt
 from app.models.studio import Classroom, Member, Task, Recipient
+from app.cms.catalog import STUDENT_KINDS
 from app.cms.models import PublishedResource
 from app.games.models import TeacherGame
 
@@ -85,7 +86,7 @@ def eligible(profile, book):
 def published(db, lessons):
     # The same publication snapshots used by the lesson player, excluding drafts.
     rows = db.execute(select(PublishedResource.lesson_id, PublishedResource.resource_type,
-                             PublishedResource.payload).where(PublishedResource.lesson_id.in_(lessons))).all()
+                             PublishedResource.payload).where(PublishedResource.resource_type.in_(STUDENT_KINDS), PublishedResource.lesson_id.in_(lessons))).all()
     rows += [(lesson,'game',payload) for lesson,payload in db.execute(
         select(TeacherGame.published_lesson_id, TeacherGame.published_payload)
         .where(TeacherGame.published_lesson_id.in_(lessons))) if payload]

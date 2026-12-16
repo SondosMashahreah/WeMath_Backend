@@ -25,7 +25,7 @@ def ready(db=Depends(get_db)):
 
 router.dependencies.append(Depends(ready))
 UUID_PATTERN = r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-Activity = Literal['quiz','worksheet','film','activity','game','story_video']
+Activity = Literal['quiz','worksheet','class_activity','film','activity','game','story_video']
 
 
 def digest(value):

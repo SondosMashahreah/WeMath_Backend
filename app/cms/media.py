@@ -8,7 +8,9 @@ from app.core.config import settings
 from app.db.database import get_db
 from .api import staff
 from . import service
-from .models import MediaAsset, PublishedMedia, Workspace
+from .models import MediaAsset, PublishedMedia, Workspace, PublishedResource
+from .catalog import TEACHER_TYPES
+from app.platform.auth import teacher_required
 
 router = APIRouter(tags=['Content media'])
 MEDIA_MODULES = {'film', 'story_video', 'worksheet', 'initiatives'}
@@ -91,7 +93,9 @@ def private_media(asset_id: str, request: Request, user=Depends(staff), db=Depen
 
 @router.get('/api/media/{asset_id}')
 def public_media(asset_id: str, request: Request, db=Depends(get_db)):
-    if not db.scalar(select(PublishedMedia.asset_id).where(PublishedMedia.asset_id == asset_id).limit(1)):
+    teacher_ids = select(PublishedResource.content_id).where(PublishedResource.resource_type.in_(TEACHER_TYPES))
+    if not db.scalar(select(PublishedMedia.asset_id).where(
+            PublishedMedia.asset_id == asset_id, ~PublishedMedia.content_id.in_(teacher_ids)).limit(1)):
         raise HTTPException(404, 'الملف غير منشور')
     asset = db.get(MediaAsset, asset_id)
     if not asset: raise HTTPException(404, 'الملف غير موجود')
@@ -101,3 +105,14 @@ def public_media(asset_id: str, request: Request, db=Depends(get_db)):
 def publish_media(db, row):
     db.execute(delete(PublishedMedia).where(PublishedMedia.content_id == row.id))
     for ref in row.payload.get('media', []): db.add(PublishedMedia(content_id=row.id, asset_id=ref['asset_id']))
+
+
+@router.get('/api/platform/teachers/lesson-media/{asset_id}')
+def lesson_media(asset_id: str, request: Request, user=Depends(teacher_required), db=Depends(get_db)):
+    allowed = db.scalar(select(PublishedMedia.asset_id).join(
+        PublishedResource, PublishedResource.content_id == PublishedMedia.content_id
+    ).where(PublishedMedia.asset_id == asset_id, PublishedResource.resource_type.in_(TEACHER_TYPES)).limit(1))
+    asset = db.get(MediaAsset, asset_id) if allowed else None
+    if not asset:
+        raise HTTPException(404, 'الملف غير منشور')
+    return media_response(asset, request)

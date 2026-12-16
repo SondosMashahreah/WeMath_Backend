@@ -135,6 +135,9 @@ def save_workspace(db, user, data, row):
         scope = service.staff_scope(db, member)
         if scope and scope != data.team_type:
             raise HTTPException(422, "اختاري أعضاء من نوع الفريق نفسه")
+    if row.id and row.team_type != data.team_type and db.scalar(
+            select(Content.id).where(Content.workspace_id == row.id).limit(1)):
+        raise HTTPException(422, "هذه اللوحة تحتوي مواد. أنشئي لوحة منفصلة لتغيير الجمهور.")
     if row.id:
         row.version += 1
         db.execute(delete(Membership).where(Membership.workspace_id == row.id))
@@ -194,6 +197,7 @@ def new_content(db, user, data):
         raise HTTPException(422, "أضيفي القسم إلى اللوحة قبل إدخال محتواه")
     from .media import validate_media
     validate_media(db, data.workspace_id, data.module, data.payload.model_dump())
+    data.payload.lesson_audience = service.lesson_audience(workspace, data.module, data.payload.lesson_audience)
     row = Content(workspace_id=data.workspace_id, module=data.module, title=data.title,
                   payload=data.payload.model_dump(mode="json"), author_id=user.id, status="draft", version=1)
     db.add(row)
@@ -238,6 +242,9 @@ def edit_content(content_id: int, data: ContentWrite, user=Depends(staff), db: S
         raise HTTPException(409, "استعد المادة كمسودة أولًا")
     from .media import validate_media
     validate_media(db, data.workspace_id, data.module, data.payload.model_dump())
+    workspace = db.get(Workspace, row.workspace_id)
+    data.payload.lesson_audience = service.lesson_audience(
+        workspace, row.module, data.payload.lesson_audience or row.payload.get("lesson_audience"))
     row.title, row.payload = data.title, data.payload.model_dump(mode="json")
     # Published snapshot remains live until explicitly republished or withdrawn.
     row.status, row.version = "draft", row.version + 1

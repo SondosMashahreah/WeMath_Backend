@@ -186,7 +186,7 @@ def test_removed_module_remains_visible_to_admin_only(client):
     assert client.get(f"/api/cms/content/{row['id']}", headers=admin).status_code == 200
 
 
-@pytest.mark.parametrize("activity", ["quiz", "worksheet", "film", "activity", "game", "story_video"])
+@pytest.mark.parametrize("activity", ["quiz", "worksheet", "class_activity", "film", "activity", "game", "story_video"])
 def test_new_resource_buttons_record_progress_without_validation_errors(client, activity):
     session = client.post('/api/auth/register', json={'username': 'student-progress', 'full_name': 'طالب', 'password': PASSWORD, 'role': 'student', 'grade': 1}).json()
     headers = {'Authorization': 'Bearer ' + session['access_token']}
@@ -201,7 +201,7 @@ def test_admin_home_is_unique_private_and_has_all_nine_sections(client):
     assert client.post(path, headers=editor).status_code == 403
     home = client.post(path, headers=admin).json()
     assert client.post(path, headers=admin).json()['id'] == home['id']
-    assert len(home['modules']) == 9 and 'teacher_resources' not in home['modules']
+    assert len(home['modules']) == 11 and 'teacher_resources' not in home['modules']
     assert not home['member_ids']
     assert client.put('/api/cms/workspaces/'+str(home['id']), headers=admin, json={
         'version':1, 'modules':['quiz'], 'name':'بديل', 'member_ids':[uid]}).status_code == 403

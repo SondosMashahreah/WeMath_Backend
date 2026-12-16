@@ -5,7 +5,7 @@ from app.models import CurriculumLesson, User
 from app.platform.models import PlatformEntry
 from app.platform.schemas import AssessmentContent
 from app.services.auth_service import get_user_roles
-from .catalog import MODULES, RESOURCE_LABELS, MAIN, effective_modules
+from .catalog import STUDENT_KINDS, MODULES, RESOURCE_LABELS, MAIN, effective_modules
 from .models import Audit, Content, Membership, PublishedResource, Workspace, PublishedMedia, StaffProfile
 
 
@@ -76,6 +76,16 @@ def serialize(row):
     return {key: getattr(row, key) for key in ("id", "workspace_id", "module", "title", "payload", "status", "version", "author_id", "updated_at")}
 
 
+def lesson_audience(workspace, module, requested):
+    if module not in RESOURCE_LABELS:
+        return None
+    fixed = {"plan": "teachers", "game": "students"}.get(module)
+    audience = (fixed or requested or "students") if workspace.team_type == MAIN else workspace.team_type
+    if audience not in ("students", "teachers") or (fixed and fixed != audience) or (requested and requested != audience):
+        raise HTTPException(422, "الجمهور لا يتوافق مع نوع اللوحة أو المورد")
+    return audience
+
+
 def validate_publish(db, row):
     from .media import validate_media
     validate_media(db, row.workspace_id, row.module, row.payload, publishing=True)
@@ -109,11 +119,15 @@ def publish(db, row):
     validate_publish(db, row)
     data = row.payload
     if row.module in RESOURCE_LABELS:
+        workspace = db.get(Workspace, row.workspace_id)
         resource = db.get(PublishedResource, row.id)
         if resource is None:
             resource = PublishedResource(content_id=row.id)
             db.add(resource)
-        resource.lesson_id, resource.resource_type = data["lesson_id"], row.module
+        audience = lesson_audience(workspace, row.module, data.get("lesson_audience"))
+        # Keep audience on the publication snapshot, independent of later draft edits.
+        resource.lesson_id = data["lesson_id"]
+        resource.resource_type = ("teacher_" if audience == "teachers" else "") + row.module
         resource.payload = {"content_id": row.id, "title": row.title, "text": data["body"], "url": data["source_url"] or None,
                             "learning_goal": data.get("learning_goal", ""), "hints": data.get("hints", []), "completion_message": data.get("completion_message", ""), "attachments": data["attachments"], "questions": data["questions"], "media": data.get("media", []), "game": data.get("game")}
     else:
@@ -146,7 +160,7 @@ def unpublish(db, row):
 
 
 def live_resources(db, lesson_id, defaults):
-    rows = db.scalars(select(PublishedResource).where(PublishedResource.lesson_id == lesson_id).order_by(PublishedResource.content_id)).all()
+    rows = db.scalars(select(PublishedResource).where(PublishedResource.resource_type.in_(STUDENT_KINDS), PublishedResource.lesson_id == lesson_id).order_by(PublishedResource.content_id)).all()
     grouped = {}
     for row in rows:
         grouped.setdefault(row.resource_type, []).append(row.payload)

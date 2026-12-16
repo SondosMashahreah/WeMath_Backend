@@ -8,6 +8,7 @@ from app.db.database import get_db
 from app.models.activity import ActivityAttempt
 from app.models.learning import StudentProfile, LessonProgress
 from app.models.curriculum import CurriculumBook, CurriculumUnit, CurriculumLesson
+from app.cms.catalog import STUDENT_KINDS
 from app.cms.models import PublishedResource
 from app.games.models import TeacherGame
 
@@ -39,7 +40,7 @@ def learning_dashboard(db, student_id, *, family_view=None):
     context={l.id:(l,u,b) for l,u,b in lessons}
     published={}
     if context:
-        for resource in db.scalars(select(PublishedResource).where(PublishedResource.lesson_id.in_(context)).order_by(PublishedResource.content_id)):
+        for resource in db.scalars(select(PublishedResource).where(PublishedResource.resource_type.in_(STUDENT_KINDS), PublishedResource.lesson_id.in_(context)).order_by(PublishedResource.content_id)):
             published[(resource.lesson_id,resource.resource_type,str(resource.content_id))]=resource.payload
         for game in db.scalars(select(TeacherGame).options(defer(TeacherGame.game)).where(TeacherGame.published_lesson_id.in_(context),TeacherGame.published_payload.is_not(None)).order_by(TeacherGame.id)):
             if not game.published_payload:continue

@@ -123,3 +123,20 @@ def install_platform(app):
         return JSONResponse(status_code=exc.status, content={"detail": exc.message})
     app.add_exception_handler(PlatformError, handle_platform_error)
     app.include_router(router)
+
+
+@router.get("/teachers/lessons/{lesson_id}/resources")
+def teacher_lesson_resources(lesson_id: str, user=Depends(auth.teacher_required), db: Session = Depends(get_db)):
+    from sqlalchemy import select
+    from app.cms.catalog import TEACHER_KINDS, TEACHER_TYPES, RESOURCE_LABELS
+    from app.cms.models import PublishedResource
+    from app.models import CurriculumLesson
+    if not db.get(CurriculumLesson, lesson_id):
+        raise PlatformError("الدرس غير موجود", 404)
+    groups = {kind: {"id": kind, "label": RESOURCE_LABELS[kind], "items": []} for kind in TEACHER_KINDS}
+    rows = db.scalars(select(PublishedResource).where(
+        PublishedResource.lesson_id == lesson_id, PublishedResource.resource_type.in_(TEACHER_TYPES)
+    ).order_by(PublishedResource.content_id.desc()))
+    for row in rows:
+        groups[row.resource_type.removeprefix("teacher_")]["items"].append(row.payload)
+    return {"resources": list(groups.values())}

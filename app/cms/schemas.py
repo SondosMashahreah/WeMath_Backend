@@ -84,6 +84,7 @@ class MediaReference(Strict):
 
 
 class Payload(Strict):
+    lesson_audience: Literal["students", "teachers"] | None = None
     learning_goal: str = Field(default='', max_length=500)
     hints: list[str] = Field(default_factory=list, max_length=3)
     completion_message: str = Field(default='', max_length=500)
