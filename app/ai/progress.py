@@ -8,6 +8,7 @@ from sqlalchemy import select, inspect
 from app.activities.dashboard import learning_dashboard
 from app.ai.context import resolve_context, segments
 from app.ai.resources import lesson_scope
+from app.ai.adaptive import plan_intent, make_plan, plan_text
 from app.models.learning import AssessmentResult, StudentProfile
 
 
@@ -30,7 +31,7 @@ CURRENT = re.compile(r"(?:هاد|هذا|هال|الحالي|هاي)\s*(?:ال)?�
 
 
 def wants_progress(message):
-    return bool(PROGRESS.search(normalize(message)))
+    return plan_intent(message) or bool(PROGRESS.search(normalize(message)))
 
 
 def title(value):
@@ -41,13 +42,19 @@ def mark(item):
     return type(item.get("score")) is int and type(item.get("maximum")) is int and 0 <= item["score"] <= item["maximum"] and item["maximum"] > 0
 
 
-def learning_reply(db, student_id, message, current_lesson=None, *, parent=False):
+def get_learning_report(db, student_id):
     profile = db.get(StudentProfile, student_id)
     if not profile or not profile.grade or profile.grade in (11, 12) and not profile.track:
-        return "أكمل الصف والمسار الدراسي في الملف الدراسي أولاً حتى أقدر أعرض سجل التقدم الصحيح."
+        return None, "أكمل الصف والمسار الدراسي في الملف الدراسي أولاً حتى أقدر أعرض سجل التقدم الصحيح."
     if not inspect(db.connection()).has_table("activity_attempts"):
-        return "سجل الأنشطة غير مهيأ حالياً. لا أستطيع إعطاء أرقام موثوقة للتقدم."
-    report = learning_dashboard(db, student_id, family_view="detail")
+        return None, "سجل الأنشطة غير مهيأ حالياً. لا أستطيع إعطاء أرقام موثوقة للتقدم."
+    return learning_dashboard(db, student_id, family_view="detail"), None
+
+
+def learning_reply(db, student_id, message, current_lesson=None, *, parent=False):
+    report, error = get_learning_report(db, student_id)
+    if error:
+        return error
     msg = normalize(message)
     lines = ["**من سجل WeMath الدراسي:**"]
     lessons, done = report["lessons"], report["lessons_completed"]
@@ -110,14 +117,23 @@ def private_progress_response(db, role, user, data):
     # Reuse the same server-owned route/grade/child validation as the normal agent.
     context = resolve_context(role, data.context_path, db, user.id)
     parts = segments(data.context_path)
+    plan = None
     if role == "parent" and not context.get("child_selected"):
         reply = "افتح حساب الابن الذي تريد متابعة تقدمه أولاً، ثم اسألني من صفحته. لا أخلط بين سجلات الأبناء."
     else:
         student_id = user.id if role == "student" else int(parts[2])
         lesson_id, _ = lesson_scope(role, parts) if "lesson" in context else (None, None)
-        reply = learning_reply(db, student_id, data.message, lesson_id, parent=role == "parent")
+        if plan_intent(data.message):
+            report, error = get_learning_report(db, student_id)
+            if error:
+                reply = error
+            else:
+                plan = make_plan(report, data.message, child_id=student_id if role == "parent" else None)
+                reply = plan_text(plan)
+        else:
+            reply = learning_reply(db, student_id, data.message, lesson_id, parent=role == "parent")
     db.rollback()
-    return {"reply": reply, "private_reply": True}
+    return {"reply": reply, "private_reply": True, **({"study_plan": plan} if plan is not None else {})}
 
 
 def provider_history(history, role):
