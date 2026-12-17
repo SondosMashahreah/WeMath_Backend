@@ -9,7 +9,8 @@ from app.core.config import settings
 from app.auth.dependencies import require_roles
 from app.platform.auth import teacher_required
 from app.ai.roles import AgentRole, agent_prompt
-from app.ai.context import resolve_context, prompt_with_context
+from app.ai.context import resolve_context, prompt_with_context, segments
+from app.ai.worksheet import worksheet_context, MENTION
 from app.db.database import get_db
 from app.models.user import User
 from sqlalchemy.orm import Session
@@ -50,6 +51,8 @@ class AIChatRequest(BaseModel):
     )
 
     context_path: str | None = Field(default=None, max_length=600)
+
+    resource_key: str | None = Field(default=None, pattern=r"^(?:resource|[1-9][0-9]{0,9})$", max_length=10)
 
     history: list[ChatTurn] = Field(
         default_factory=list,
@@ -169,6 +172,13 @@ async def chat_with_ai(data: AIChatRequest):
 
 def account_context(data, role, user, db):
     context = resolve_context(role, data.context_path, db, user.id)
+    parts = segments(data.context_path)
+    if role == "student" and len(parts) >= 7 and parts[1] == "books" and "lesson" in context:
+        active = len(parts) == 9 and parts[7:9] == ["activities", "worksheet"]
+        asks = MENTION.search(data.message) or any(MENTION.search(turn.content) for turn in data.history[-4:] if turn.role == "user")
+        if active or asks:
+            key = data.resource_key if active else None
+            context["worksheet"] = worksheet_context(db, parts[6], key)
     # This is a read-only transaction; release the connection before external inference.
     db.rollback()
     return context
