@@ -11,6 +11,7 @@ from app.platform.auth import teacher_required
 from app.ai.roles import AgentRole, agent_prompt
 from app.ai.context import resolve_context, prompt_with_context, segments
 from app.ai.worksheet import worksheet_context
+from app.ai.progress import private_progress_response, provider_history
 from app.ai.resources import allowed_kinds, requested_kind, lesson_scope, resource_context, inventory, INVENTORY
 from app.db.database import get_db
 from app.models.user import User
@@ -81,7 +82,7 @@ async def forward_chat(data: AIChatRequest, role: AgentRole, context: dict | Non
         "system_prompt": prompt_with_context(agent_prompt(role), context or {}),
         "history": [
             item.model_dump()
-            for item in data.history
+            for item in provider_history(data.history, role)
         ],
     }
 
@@ -197,11 +198,17 @@ def account_context(data, role, user, db):
 
 @router.post("/student/chat")
 async def student_chat(data: AIChatRequest, user: User = Depends(require_roles("student")), db: Session = Depends(get_db)):
+    private = private_progress_response(db, "student", user, data)
+    if private is not None:
+        return private
     return await forward_chat(data, "student", account_context(data, "student", user, db))
 
 
 @router.post("/parent/chat")
 async def parent_chat(data: AIChatRequest, user: User = Depends(require_roles("parent")), db: Session = Depends(get_db)):
+    private = private_progress_response(db, "parent", user, data)
+    if private is not None:
+        return private
     return await forward_chat(data, "parent", account_context(data, "parent", user, db))
 
 
