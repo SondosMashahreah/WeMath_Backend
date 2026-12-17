@@ -12,6 +12,7 @@ from app.ai.roles import AgentRole, agent_prompt
 from app.ai.context import resolve_context, prompt_with_context, segments
 from app.ai.worksheet import worksheet_context
 from app.ai.progress import private_progress_response, provider_history
+from app.ai.navigation import named_navigation_response
 from app.ai.resources import allowed_kinds, requested_kind, lesson_scope, resource_context, inventory, INVENTORY
 from app.db.database import get_db
 from app.models.user import User
@@ -198,6 +199,9 @@ def account_context(data, role, user, db):
 
 @router.post("/student/chat")
 async def student_chat(data: AIChatRequest, user: User = Depends(require_roles("student")), db: Session = Depends(get_db)):
+    navigation = named_navigation_response(db, "student", user, data)
+    if navigation is not None:
+        return navigation
     private = private_progress_response(db, "student", user, data)
     if private is not None:
         return private
@@ -206,6 +210,9 @@ async def student_chat(data: AIChatRequest, user: User = Depends(require_roles("
 
 @router.post("/parent/chat")
 async def parent_chat(data: AIChatRequest, user: User = Depends(require_roles("parent")), db: Session = Depends(get_db)):
+    navigation = named_navigation_response(db, "parent", user, data)
+    if navigation is not None:
+        return navigation
     private = private_progress_response(db, "parent", user, data)
     if private is not None:
         return private
@@ -214,4 +221,7 @@ async def parent_chat(data: AIChatRequest, user: User = Depends(require_roles("p
 
 @router.post("/teacher/chat")
 async def teacher_chat(data: AIChatRequest, user: User = Depends(teacher_required), db: Session = Depends(get_db)):
+    navigation = named_navigation_response(db, "teacher", user, data)
+    if navigation is not None:
+        return navigation
     return await forward_chat(data, "teacher", account_context(data, "teacher", user, db))
