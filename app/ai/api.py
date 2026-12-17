@@ -9,6 +9,10 @@ from app.core.config import settings
 from app.auth.dependencies import require_roles
 from app.platform.auth import teacher_required
 from app.ai.roles import AgentRole, agent_prompt
+from app.ai.context import resolve_context, prompt_with_context
+from app.db.database import get_db
+from app.models.user import User
+from sqlalchemy.orm import Session
 
 import logging
 
@@ -45,13 +49,15 @@ class AIChatRequest(BaseModel):
         max_length=2000,
     )
 
+    context_path: str | None = Field(default=None, max_length=600)
+
     history: list[ChatTurn] = Field(
         default_factory=list,
         max_length=10,
     )
 
 
-async def forward_chat(data: AIChatRequest, role: AgentRole):
+async def forward_chat(data: AIChatRequest, role: AgentRole, context: dict | None = None):
 
     if not settings.N8N_WEBHOOK_URL:
         raise HTTPException(
@@ -68,7 +74,7 @@ async def forward_chat(data: AIChatRequest, role: AgentRole):
     payload = {
         "message": data.message,
         "agent_role": role,
-        "system_prompt": agent_prompt(role),
+        "system_prompt": prompt_with_context(agent_prompt(role), context or {}),
         "history": [
             item.model_dump()
             for item in data.history
@@ -157,20 +163,27 @@ async def forward_chat(data: AIChatRequest, role: AgentRole):
 
 @router.post("/chat")
 async def chat_with_ai(data: AIChatRequest):
-    # Public endpoint deliberately never accepts an authenticated agent role.
-    return await forward_chat(data, "visitor")
+    # Visitor requests never use private account or catalog context.
+    return await forward_chat(data, "visitor", resolve_context("visitor", data.context_path))
 
 
-@router.post("/student/chat", dependencies=[Depends(require_roles("student"))])
-async def student_chat(data: AIChatRequest):
-    return await forward_chat(data, "student")
+def account_context(data, role, user, db):
+    context = resolve_context(role, data.context_path, db, user.id)
+    # This is a read-only transaction; release the connection before external inference.
+    db.rollback()
+    return context
 
 
-@router.post("/parent/chat", dependencies=[Depends(require_roles("parent"))])
-async def parent_chat(data: AIChatRequest):
-    return await forward_chat(data, "parent")
+@router.post("/student/chat")
+async def student_chat(data: AIChatRequest, user: User = Depends(require_roles("student")), db: Session = Depends(get_db)):
+    return await forward_chat(data, "student", account_context(data, "student", user, db))
 
 
-@router.post("/teacher/chat", dependencies=[Depends(teacher_required)])
-async def teacher_chat(data: AIChatRequest):
-    return await forward_chat(data, "teacher")
+@router.post("/parent/chat")
+async def parent_chat(data: AIChatRequest, user: User = Depends(require_roles("parent")), db: Session = Depends(get_db)):
+    return await forward_chat(data, "parent", account_context(data, "parent", user, db))
+
+
+@router.post("/teacher/chat")
+async def teacher_chat(data: AIChatRequest, user: User = Depends(teacher_required), db: Session = Depends(get_db)):
+    return await forward_chat(data, "teacher", account_context(data, "teacher", user, db))
