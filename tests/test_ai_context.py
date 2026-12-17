@@ -66,6 +66,7 @@ def test_student_verified_lesson_activity_and_private_fields(client, provider):
     assert context(payload) == {
         "page": "نشاط الدرس", "grade": 1, "book": "كتاب 1", "period": "الفصل الأول",
         "semester": 1, "unit": "وحدة الأشكال", "lesson": "درس 2", "activity_type": "اختبار",
+        "resource": {"kind": "quiz", "label": "اختبار", "status": "not_published"},
     }
     assert "context_path" not in payload
     assert "book1" not in payload["system_prompt"] and "lesson1-2" not in payload["system_prompt"]

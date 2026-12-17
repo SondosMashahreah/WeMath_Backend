@@ -10,7 +10,8 @@ from app.auth.dependencies import require_roles
 from app.platform.auth import teacher_required
 from app.ai.roles import AgentRole, agent_prompt
 from app.ai.context import resolve_context, prompt_with_context, segments
-from app.ai.worksheet import worksheet_context, MENTION
+from app.ai.worksheet import worksheet_context
+from app.ai.resources import allowed_kinds, requested_kind, lesson_scope, resource_context, inventory, INVENTORY
 from app.db.database import get_db
 from app.models.user import User
 from sqlalchemy.orm import Session
@@ -52,7 +53,7 @@ class AIChatRequest(BaseModel):
 
     context_path: str | None = Field(default=None, max_length=600)
 
-    resource_key: str | None = Field(default=None, pattern=r"^(?:resource|[1-9][0-9]{0,9})$", max_length=10)
+    resource_key: str | None = Field(default=None, pattern=r"^(?:resource|(?:teacher-game-)?[1-9][0-9]{0,9})$", max_length=23)
 
     history: list[ChatTurn] = Field(
         default_factory=list,
@@ -172,13 +173,23 @@ async def chat_with_ai(data: AIChatRequest):
 
 def account_context(data, role, user, db):
     context = resolve_context(role, data.context_path, db, user.id)
-    parts = segments(data.context_path)
-    if role == "student" and len(parts) >= 7 and parts[1] == "books" and "lesson" in context:
-        active = len(parts) == 9 and parts[7:9] == ["activities", "worksheet"]
-        asks = MENTION.search(data.message) or any(MENTION.search(turn.content) for turn in data.history[-4:] if turn.role == "user")
-        if active or asks:
-            key = data.resource_key if active else None
-            context["worksheet"] = worksheet_context(db, parts[6], key)
+    if "lesson" in context:
+        lesson_id, active = lesson_scope(role, segments(data.context_path))
+        if lesson_id:
+            kind = active if active in allowed_kinds(role) else requested_kind(data.message)
+            if kind is None and not INVENTORY.search(data.message):
+                kind = next((k for turn in reversed(data.history[-4:]) if turn.role == "user"
+                             and (k := requested_kind(turn.content))), None)
+            if kind in allowed_kinds(role):
+                key = data.resource_key if active == kind else None
+                if kind == "worksheet" and role == "student" and not (key or "").startswith("teacher-game-"):
+                    context["worksheet"] = worksheet_context(db, lesson_id, key)
+                else:
+                    context["resource"] = resource_context(db, role, lesson_id, kind, key, data.message)
+            elif kind:
+                context["resource"] = {"kind": kind, "status": "not_allowed"}
+            elif INVENTORY.search(data.message):
+                context["resources"] = inventory(db, role, lesson_id)
     # This is a read-only transaction; release the connection before external inference.
     db.rollback()
     return context
