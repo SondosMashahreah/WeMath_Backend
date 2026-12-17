@@ -1,11 +1,14 @@
 
 import httpx
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from typing import Literal
 
 from app.core.config import settings
+from app.auth.dependencies import require_roles
+from app.platform.auth import teacher_required
+from app.ai.roles import AgentRole, agent_prompt
 
 import logging
 
@@ -48,8 +51,7 @@ class AIChatRequest(BaseModel):
     )
 
 
-@router.post("/chat")
-async def chat_with_ai(data: AIChatRequest):
+async def forward_chat(data: AIChatRequest, role: AgentRole):
 
     if not settings.N8N_WEBHOOK_URL:
         raise HTTPException(
@@ -65,6 +67,8 @@ async def chat_with_ai(data: AIChatRequest):
 
     payload = {
         "message": data.message,
+        "agent_role": role,
+        "system_prompt": agent_prompt(role),
         "history": [
             item.model_dump()
             for item in data.history
@@ -100,11 +104,7 @@ async def chat_with_ai(data: AIChatRequest):
         ) from None
 
     except httpx.HTTPStatusError as exc:
-        logger.error(
-            "n8n returned HTTP %s: %s",
-            exc.response.status_code,
-            exc.response.text[:1000],
-        )
+        logger.error("n8n returned HTTP %s", exc.response.status_code)
 
         raise HTTPException(
             status_code=502,
@@ -130,6 +130,9 @@ async def chat_with_ai(data: AIChatRequest):
             detail="Invalid AI service response",
         ) from None
 
+    if not isinstance(result, dict):
+        raise HTTPException(status_code=502, detail="Invalid AI service response")
+
     reply = result.get("reply")
 
     if not isinstance(reply, str) or not reply.strip():
@@ -150,3 +153,24 @@ async def chat_with_ai(data: AIChatRequest):
         response_data["verdict"] = verdict
 
     return response_data
+
+
+@router.post("/chat")
+async def chat_with_ai(data: AIChatRequest):
+    # Public endpoint deliberately never accepts an authenticated agent role.
+    return await forward_chat(data, "visitor")
+
+
+@router.post("/student/chat", dependencies=[Depends(require_roles("student"))])
+async def student_chat(data: AIChatRequest):
+    return await forward_chat(data, "student")
+
+
+@router.post("/parent/chat", dependencies=[Depends(require_roles("parent"))])
+async def parent_chat(data: AIChatRequest):
+    return await forward_chat(data, "parent")
+
+
+@router.post("/teacher/chat", dependencies=[Depends(teacher_required)])
+async def teacher_chat(data: AIChatRequest):
+    return await forward_chat(data, "teacher")
