@@ -51,6 +51,12 @@ def identify(data, filename=''):
 
 
 def validate_media(db, workspace_id, module, payload, publishing=False):
+    for key in payload.get('word_sources', []):
+        if not re.fullmatch(r'[a-f0-9-]{36}', key):
+            raise HTTPException(422, 'معرّف المستند غير صالح')
+        asset = db.get(MediaAsset, key)
+        if not asset or (asset.workspace_id, asset.module) != (workspace_id,module) or not asset.filename.lower().endswith('.docx'):
+            raise HTTPException(422, 'مستند المصدر غير متاح لهذه اللوحة')
     refs = payload.get('media', [])
     if refs and module not in MEDIA_MODULES: raise HTTPException(422, 'الوسائط غير متاحة لهذا القسم')
     ids = [ref['asset_id'] for ref in refs]

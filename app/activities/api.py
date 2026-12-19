@@ -132,8 +132,11 @@ def save(attempt_id:str,data:Save,user=Depends(student),db=Depends(get_db)):
         if questions:
             answers=data.checkpoint.get('answers',{})
             if not isinstance(answers,dict):raise HTTPException(422,'إجابات غير صالحة')
-            score=sum(q.get('points',1) for i,q in enumerate(questions) if type(answers.get(str(i))) is int and answers[str(i)]==q['correct'])
-            row.result={'score':score,'max_score':sum(q.get('points',1) for q in questions),'kind':'practice','mastery_assessed':False}
+            graded=[(i,q) for i,q in enumerate(questions) if q.get('type','mcq') in ('true_false','mcq')]
+            score=sum(q.get('points',1) for i,q in graded if type(answers.get(str(i))) is int and answers[str(i)]==q['correct'])
+            row.result={'score':score,'max_score':sum(q.get('points',1) for _,q in graded),'kind':'practice','mastery_assessed':False}
+            if not graded:
+                row.result={'kind':'participation','mastery_assessed':False}
         else:row.result={'kind':'participation','mastery_assessed':False}
     row.updated_at=now;row.version+=1;row.last_write_key=data.request_key;row.last_write_hash=write_hash
     db.commit();return payload(row, item)

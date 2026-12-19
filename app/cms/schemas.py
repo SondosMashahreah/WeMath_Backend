@@ -85,6 +85,7 @@ class MediaReference(Strict):
 
 
 class Payload(Strict):
+    word_sources: list[str] = Field(default_factory=list, max_length=30)
     competition_key: Literal["local-math-tools", "local-inclusive-math-tools", "local-super-pi"] | None = None
     lesson_audience: Literal["students", "teachers"] | None = None
     learning_goal: str = Field(default='', max_length=500)

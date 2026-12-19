@@ -1,3 +1,9 @@
+from fastapi import Request
+from starlette.concurrency import run_in_threadpool
+from zipfile import BadZipFile, LargeZipFile
+from xml.etree.ElementTree import ParseError
+from zlib import error as ZlibError
+from .word import parse_docx, LIMIT
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import Field, model_validator
@@ -104,3 +110,20 @@ def archive_bank(item_id: int, data: Archive, user=Depends(staff), db: Session =
     service.audit(db, user, 'exam_bank.archive' if data.archived else 'exam_bank.restore', row.id)
     db.commit()
     return output(row)
+
+
+@router.post('/import-word')
+async def import_word(workspace_id: int, module: Literal['quiz','worksheet','parent_quiz'],
+                request: Request, filename: str = Query(max_length=250), user=Depends(staff), db: Session = Depends(get_db)):
+    service.workspace_access(db, user, workspace_id, module)
+    if not filename.lower().endswith('.docx'):
+        raise HTTPException(415, 'اختاري ملف Word بصيغة DOCX')
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data)+len(chunk)>LIMIT:
+            raise HTTPException(413, 'حجم ملف Word يتجاوز 10 ميغابايت')
+        data.extend(chunk)
+    try:
+        return await run_in_threadpool(parse_docx, data)
+    except (ValueError, KeyError, OSError, RuntimeError, EOFError, BadZipFile, ParseError, LargeZipFile, ZlibError):
+        raise HTTPException(422, 'تعذّرت قراءة الأسئلة. استخدمي DOCX غير مشفّر بأسئلة مرقمة، وراجعي طول النص وعدد الخيارات والجداول.') from None
