@@ -1,9 +1,14 @@
+from typing import Literal
 import hashlib
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
+    CMS_STORAGE: Literal["database", "supabase"] = "database"
+    SUPABASE_URL: str = ""
+    SUPABASE_SECRET_KEY: str = Field(default="", repr=False)
+    SUPABASE_BUCKET: str = "wemath-private"
     CMS_MEDIA_WORKSPACE_MB: int = Field(default=512, ge=64, le=10240)
 
     APP_NAME: str = "WeMath API"

@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, inspect, delete
+from app.cms.service import audit
 from app.db.database import get_db
 from app.platform.auth import teacher_required
 from app.auth.dependencies import require_roles
@@ -130,6 +131,8 @@ def create(data:NewClass,user=teacher,db=database):
     require(db.get(CurriculumBook,data.book_id))
     room=Classroom(owner=user.id,name=data.name,book_id=data.book_id,code=token_hex(8))
     db.add(room)
+    db.flush()
+    audit(db, user, 'class.create', room.id)
     db.commit()
     return {'id':room.id}
 
@@ -221,6 +224,7 @@ def manage(key:int,data:Change,user=teacher,db=database):
             require(member.approved or action=='approve','يلزم قبول الطالب أولًا',409)
             member.approved=True
             member.team=data.team
+    audit(db, user, 'class.' + action, key)
     db.commit()
     return {'ok':True}
 
@@ -241,6 +245,7 @@ def assign(key:int,data:Assignment,user=teacher,db=database):
     db.add(task)
     db.flush()
     db.add_all(Recipient(task=task.id,learner=i) for i in data.learners)
+    audit(db, user, 'class.assign', task.id)
     db.commit()
     return {'id':task.id}
 
@@ -251,6 +256,7 @@ def cancel(key:int,task_id:int,user=teacher,db=database):
     task=require(db.get(Task,task_id))
     require(task.room==key)
     task.cancelled=True
+    audit(db, user, 'class.cancel', task_id)
     db.commit()
     return {'ok':True}
 
@@ -264,6 +270,7 @@ def join(step:Literal['preview','request'],data:Join,user=student,db=database):
     info=dict(summary(room,book),teacher=db.get(User,room.owner).full_name)
     if step=='request' and not db.get(Member,(room.id,user.id)):
         db.add(Member(room=room.id,learner=user.id))
+        audit(db, user, 'class.join', room.id)
         db.commit()
     return info
 
@@ -272,6 +279,7 @@ def join(step:Literal['preview','request'],data:Join,user=student,db=database):
 def leave(key:int,user=student,db=database):
     room_for(db,key)
     remove(db,require(db.get(Member,(key,user.id))))
+    audit(db, user, 'class.leave', key)
     db.commit()
     return {'ok':True}
 
@@ -338,5 +346,6 @@ def submit(task_id:int,data:Send,user=student,db=database):
         require(attempt and attempt.id==data.attempt,'أكمل النشاط بعد الإسناد ثم حدّث لوحة الطالب',409)
         rec.result={k:v for k,v in (attempt.result or {}).items() if k in ('kind','score','max_score')}
         rec.submitted=datetime.now(timezone.utc)
+        audit(db, user, 'class.submit', task.id)
         db.commit()
     return {'ok':True}

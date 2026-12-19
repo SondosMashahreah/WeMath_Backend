@@ -1,4 +1,5 @@
 from typing import Literal
+from app.cms.service import audit
 from app.activities.api import ready
 from app.activities.dashboard import learning_dashboard
 from fastapi import APIRouter, Depends, HTTPException
@@ -33,6 +34,7 @@ def children(parent: User = Depends(parent_user), db: Session = Depends(get_db))
 def create_child(data: ChildCreateRequest, parent: User = Depends(parent_user), db: Session = Depends(get_db)):
     try:
         child = family.add_child(db, parent.id, data)
+        audit(db, parent, 'family.create', child.id)
         commit(db)
     except IntegrityError:
         db.rollback()
@@ -44,6 +46,7 @@ def create_child(data: ChildCreateRequest, parent: User = Depends(parent_user), 
 def link_child(data: LoginRequest, parent: User = Depends(parent_user), db: Session = Depends(get_db)):
     try:
         child = family.link_child(db, parent.id, data)
+        audit(db, parent, 'family.link', child.id)
         commit(db)
     except IntegrityError:
         db.rollback()
@@ -54,6 +57,7 @@ def link_child(data: LoginRequest, parent: User = Depends(parent_user), db: Sess
 @router.patch("/children/{child_id}")
 def edit_child(child_id: int, data: ChildUpdateRequest, parent: User = Depends(parent_user), db: Session = Depends(get_db)):
     child = family.update_child(db, parent.id, child_id, data)
+    audit(db, parent, 'family.edit', child.id)
     commit(db)
     return user_payload(db, child)
 
@@ -61,6 +65,7 @@ def edit_child(child_id: int, data: ChildUpdateRequest, parent: User = Depends(p
 @router.put("/children/{child_id}/password", status_code=204)
 def reset_password(child_id: int, data: PasswordResetRequest, parent: User = Depends(parent_user), db: Session = Depends(get_db)):
     family.reset_child_password(db, parent.id, child_id, data.password)
+    audit(db, parent, 'family.password', child_id)
     commit(db)
 
 

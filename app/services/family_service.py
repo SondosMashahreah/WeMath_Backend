@@ -42,7 +42,7 @@ def add_child(db: Session, parent_id: int, data):
 def link_child(db: Session, parent_id: int, data):
     slot = reserve_slot(db, parent_id)
     child = authenticate_user(db, data.username, data.password)
-    if not child or "student" not in get_user_roles(db, child.id):
+    if not child or set(get_user_roles(db, child.id)) != {"student"}:
         raise DomainError("تعذّر ربط الحساب؛ تحقق من بيانات دخول الطالب", 400)
     db.scalar(select(User).where(User.id == child.id).with_for_update())
     if db.get(ParentChild, child.id):
@@ -54,6 +54,12 @@ def link_child(db: Session, parent_id: int, data):
 
 def update_child(db: Session, parent_id: int, child_id: int, data):
     child = owned_child(db, parent_id, child_id, lock=True)
+    if data.is_active and not child.is_active:
+        from app.cms.models import Audit
+        last_action = db.scalar(select(Audit.action).where(Audit.target == str(child_id),
+            Audit.action.in_(['account.disable', 'account.enable'])).order_by(Audit.id.desc()).limit(1))
+        if last_action == 'account.disable':
+            raise DomainError('تواصل مع الإدارة لإعادة تفعيل هذا الحساب', 403)
     profile = db.get(StudentProfile, child_id)
     if profile is None:
         profile = StudentProfile(user_id=child_id)

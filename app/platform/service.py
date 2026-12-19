@@ -81,6 +81,9 @@ def save_competition(db, data, publisher_id):
     }
     if data.published and row.published_at is None:
         row.published_at = datetime.now(timezone.utc)
+    from app.cms.models import Audit
+    db.flush()
+    db.add(Audit(actor_id=publisher_id, action="competition.save", target=str(row.id)))
     db.commit()
     db.refresh(row)
     notify = created and row.published and not row.archived and row.event_date >= date.today()
@@ -135,6 +138,9 @@ def save_document(db, teacher_id, data, document_id=None):
         row.version += 1
     for key in ("kind", "title", "grade", "book_id", "lesson_id", "content"):
         setattr(row, key, getattr(data, key))
+    from app.cms.models import Audit
+    db.flush()
+    db.add(Audit(actor_id=teacher_id, action="teacher.save", target=str(row.id)))
     db.commit()
     db.refresh(row)
     return document_payload(row)
@@ -145,6 +151,9 @@ def archive_document(db, teacher_id, document_id, data):
     if row.version != data.version:
         raise PlatformError("تم تعديل الملف؛ أعد فتح القائمة", 409)
     row.archived, row.version = data.archived, row.version + 1
+    from app.cms.models import Audit
+    db.flush()
+    db.add(Audit(actor_id=teacher_id, action="teacher.archive", target=str(row.id)))
     db.commit()
     db.refresh(row)
     return document_payload(row)

@@ -78,12 +78,14 @@ class StaffUpdate(Strict):
 
 class MediaReference(Strict):
     asset_id: str = Field(pattern=r"^[0-9a-f-]{36}$")
-    kind: Literal["image", "video"]
+    kind: Literal["image", "video", "document"]
+    extension: Literal["", "pdf", "docx", "xlsx", "pptx"] = ""
     alt: str = Field(default="", max_length=300)
     caption: str = Field(default="", max_length=1000)
 
 
 class Payload(Strict):
+    competition_key: Literal["local-math-tools", "local-inclusive-math-tools", "local-super-pi"] | None = None
     lesson_audience: Literal["students", "teachers"] | None = None
     learning_goal: str = Field(default='', max_length=500)
     hints: list[str] = Field(default_factory=list, max_length=3)

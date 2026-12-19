@@ -1,4 +1,11 @@
-"""Small initial media library persisted in the database, never ephemeral server disk."""
+from io import BytesIO
+from zipfile import ZipFile, BadZipFile
+from urllib.parse import quote
+from starlette.concurrency import run_in_threadpool
+from app.auth.dependencies import require_roles
+from . import storage
+from .catalog import MODULES, PARENT_MODULES
+from .models import Content
 import re
 from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -13,18 +20,34 @@ from .catalog import TEACHER_TYPES
 from app.platform.auth import teacher_required
 
 router = APIRouter(tags=['Content media'])
-MEDIA_MODULES = {'film', 'story_video', 'worksheet', 'initiatives'}
+MEDIA_MODULES = set(MODULES)
 MAX_VIDEO = 64 * 1024 * 1024
 MAX_IMAGE = 8 * 1024 * 1024
 
 
-def identify(data):
+OFFICE = {'docx':'word/document.xml', 'xlsx':'xl/workbook.xml', 'pptx':'ppt/presentation.xml'}
+
+
+def identify(data, filename=''):
+    suffix = filename.rsplit('.', 1)[-1].lower()
+    if data.startswith(b'PK\x03\x04') and suffix in OFFICE and len(data) <= 25*1024*1024:
+        try:
+            with ZipFile(BytesIO(data)) as z:
+                names = z.namelist()
+                if ('[Content_Types].xml' in names and OFFICE[suffix] in names and
+                    len(names) <= 5000 and sum(i.file_size for i in z.infolist()) <= 200*1024*1024 and
+                    not any(i.flag_bits & 1 or i.filename.lower().endswith('vbaproject.bin') for i in z.infolist())):
+                    return 'document', 'application/octet-stream'
+        except (BadZipFile, ValueError):
+            pass
+    if data.startswith(b'%PDF-') and b'%%EOF' in data[-2048:]:
+        return 'document', 'application/pdf'
     if data.startswith(b'\x89PNG\r\n\x1a\n'): return 'image', 'image/png'
     if data.startswith(b'\xff\xd8\xff'): return 'image', 'image/jpeg'
     if data[:4] == b'RIFF' and data[8:12] == b'WEBP': return 'image', 'image/webp'
     if len(data) >= 12 and data[4:8] == b'ftyp' and data[8:12] in (b'isom', b'iso2', b'mp41', b'mp42', b'avc1', b'M4V '): return 'video', 'video/mp4'
     if data.startswith(b'\x1a\x45\xdf\xa3') and b'webm' in data[:4096]: return 'video', 'video/webm'
-    raise HTTPException(415, 'الملفات المدعومة: PNG، JPEG، WebP، MP4، WebM')
+    raise HTTPException(415, 'الملفات المدعومة: PDF، DOCX، XLSX، PPTX، PNG، JPEG، WebP، MP4، WebM')
 
 
 def validate_media(db, workspace_id, module, payload, publishing=False):
@@ -36,6 +59,8 @@ def validate_media(db, workspace_id, module, payload, publishing=False):
         asset = db.get(MediaAsset, ref['asset_id'])
         if not asset or (asset.workspace_id, asset.module, asset.kind) != (workspace_id, module, ref['kind']):
             raise HTTPException(422, 'الملف غير موجود أو لا ينتمي إلى لوحة وقسم المادة')
+        if asset.kind == 'document':
+            ref['extension'] = 'pdf' if asset.mime == 'application/pdf' else asset.filename.rsplit('.', 1)[-1].lower()
         if publishing and asset.kind == 'image' and not ref['alt'].strip():
             raise HTTPException(422, 'أضف وصفًا بديلًا لكل صورة قبل النشر')
 
@@ -48,9 +73,10 @@ async def upload(request: Request, workspace_id: int, module: str, filename: str
     async for chunk in request.stream():
         if len(content) + len(chunk) > MAX_VIDEO: raise HTTPException(413, 'الحد الأقصى للفيديو 64 ميغابايت والصورة 8 ميغابايت')
         content.extend(chunk)
-    kind, mime = identify(content)
-    if module in ('worksheet',) and kind != 'image': raise HTTPException(422, 'أوراق العمل تدعم الصور فقط')
-    if module == 'film' and kind != 'video': raise HTTPException(422, 'اختر ملف فيديو لقسم الأفلام')
+    kind, mime = identify(content, filename)
+    if kind == 'document' and len(content) > 25*1024*1024: raise HTTPException(413, 'حد المستند 25 ميغابايت')
+    if module == 'film' and kind != 'video': raise HTTPException(422, 'اختر ملف فيديو')
+    if module == 'worksheet' and kind == 'video': raise HTTPException(422, 'اختر صورة أو مستندًا')
     if kind == 'image' and len(content) > MAX_IMAGE: raise HTTPException(413, 'الحد الأقصى للصورة 8 ميغابايت')
     # Serialize quota checks per workspace; uploaded files remain private until publication.
     db.scalar(select(Workspace).where(Workspace.id == workspace_id).with_for_update())
@@ -59,16 +85,22 @@ async def upload(request: Request, workspace_id: int, module: str, filename: str
         raise HTTPException(413, 'مساحة ملفات هذه اللوحة ممتلئة. تواصل مع الأدمن.')
     asset = MediaAsset(id=str(uuid4()), workspace_id=workspace_id, module=module, author_id=user.id,
                        filename=filename.replace('\\', '/').split('/')[-1], kind=kind, mime=mime, size=len(content), data=bytes(content))
+    if settings.CMS_STORAGE == 'supabase':
+        await run_in_threadpool(storage.store, asset, bytes(content))
+        asset.data = b''
     db.add(asset)
     service.audit(db, user, 'media.upload', asset.id)
     db.commit()
-    return {'asset_id': asset.id, 'kind': kind, 'filename': asset.filename, 'size': asset.size, 'alt': '', 'caption': ''}
+    return {'asset_id': asset.id, 'kind': kind, 'filename': asset.filename, 'size': asset.size, 'alt': '', 'caption': '', 'extension': (('pdf' if mime == 'application/pdf' else filename.rsplit('.',1)[-1].lower()) if kind=='document' else '')}
 
 
 def media_response(asset, request):
     size = asset.size
     start, end, status = 0, size - 1, 200
     headers = {'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'"}
+    if asset.kind == 'document':
+        name = asset.filename.rsplit('.', 1)[0] + '.pdf' if asset.mime == 'application/pdf' else asset.filename
+        headers['Content-Disposition'] = "attachment; filename*=UTF-8''" + quote(name, safe='')
     range_value = request.headers.get('range')
     if range_value:
         match = re.fullmatch(r'bytes=(\d*)-(\d*)', range_value)
@@ -80,7 +112,7 @@ def media_response(asset, request):
         status = 206
         headers['Content-Range'] = f'bytes {start}-{end}/{size}'
     headers['Content-Length'] = str(end - start + 1)
-    return Response(content=asset.data[start:end + 1], status_code=status, media_type=asset.mime, headers=headers)
+    return Response(content=storage.read(asset, start, end), status_code=status, media_type=asset.mime, headers=headers)
 
 
 @router.get('/api/cms/media/{asset_id}')
@@ -94,7 +126,9 @@ def private_media(asset_id: str, request: Request, user=Depends(staff), db=Depen
 @router.get('/api/media/{asset_id}')
 def public_media(asset_id: str, request: Request, db=Depends(get_db)):
     teacher_ids = select(PublishedResource.content_id).where(PublishedResource.resource_type.in_(TEACHER_TYPES))
+    parent_ids = select(Content.id).where(Content.module.in_(PARENT_MODULES))
     if not db.scalar(select(PublishedMedia.asset_id).where(
+            ~PublishedMedia.content_id.in_(parent_ids),
             PublishedMedia.asset_id == asset_id, ~PublishedMedia.content_id.in_(teacher_ids)).limit(1)):
         raise HTTPException(404, 'الملف غير منشور')
     asset = db.get(MediaAsset, asset_id)
@@ -112,6 +146,16 @@ def lesson_media(asset_id: str, request: Request, user=Depends(teacher_required)
     allowed = db.scalar(select(PublishedMedia.asset_id).join(
         PublishedResource, PublishedResource.content_id == PublishedMedia.content_id
     ).where(PublishedMedia.asset_id == asset_id, PublishedResource.resource_type.in_(TEACHER_TYPES)).limit(1))
+    asset = db.get(MediaAsset, asset_id) if allowed else None
+    if not asset:
+        raise HTTPException(404, 'الملف غير منشور')
+    return media_response(asset, request)
+
+
+@router.get('/api/parents/material-media/{asset_id}')
+def family_file(asset_id: str, request: Request, user=Depends(require_roles('parent')), db=Depends(get_db)):
+    allowed = db.scalar(select(PublishedMedia.asset_id).join(Content, Content.id == PublishedMedia.content_id)
+                        .where(PublishedMedia.asset_id == asset_id, Content.module.in_(PARENT_MODULES)).limit(1))
     asset = db.get(MediaAsset, asset_id) if allowed else None
     if not asset:
         raise HTTPException(404, 'الملف غير منشور')

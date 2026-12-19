@@ -166,7 +166,7 @@ def edit_workspace(workspace_id: int, data: WorkspaceWrite, user=Depends(admin),
 
 
 @router.get("/content")
-def list_content(team_type: Literal["students", "teachers", "other"] | None = None, workspace_id: int | None = None, module: str | None = None, status: str | None = None,
+def list_content(area: str = '', team_type: Literal["students", "teachers", "other"] | None = None, workspace_id: int | None = None, module: str | None = None, status: str | None = None,
                  q: str = Query("", max_length=100), offset: int = Query(0, ge=0), limit: int = Query(25, ge=1, le=100),
                  user=Depends(staff), db: Session = Depends(get_db)):
     workspaces = service.accessible_workspaces(db, user)
@@ -179,6 +179,22 @@ def list_content(team_type: Literal["students", "teachers", "other"] | None = No
     allowed = [(Content.workspace_id == row.id) if is_admin else
                ((Content.workspace_id == row.id) & Content.module.in_(effective_modules(row))) for row in workspaces]
     filters = [or_(*allowed) if allowed else Content.id == -1, Content.module.in_(MODULES)]
+    if area:
+        from .catalog import PARENT_MODULES, STUDENT_KINDS, TEACHER_KINDS
+        if area in ('students', 'teachers'):
+            teams = [w.id for w in workspaces if w.team_type == area]
+            mains = [w.id for w in workspaces if w.team_type == MAIN]
+            audience = func.coalesce(Content.payload['lesson_audience'].as_string(),
+                                     'students')
+            scope = audience == area
+            if area == 'teachers':
+                scope = or_(scope, Content.module == 'plan')
+            filters.extend([Content.module.in_(STUDENT_KINDS if area == 'students' else TEACHER_KINDS),
+                            or_(Content.workspace_id.in_(teams), Content.workspace_id.in_(mains) & scope)])
+        elif area == 'parents':
+            filters.append(Content.module.in_(PARENT_MODULES))
+        else:
+            filters.append(Content.module == area)
     if module:
         filters.append(Content.module == module)
     if status:
@@ -270,16 +286,22 @@ def transition(content_id: int, data: Transition, user=Depends(staff), db: Sessi
 
 
 @router.get("/audit")
-def audit_log(offset: int = Query(0, ge=0), user=Depends(admin), db: Session = Depends(get_db)):
-    rows = db.execute(select(Audit, User.full_name).join(User, User.id == Audit.actor_id).order_by(Audit.id.desc()).offset(offset).limit(50)).all()
-    return {"items": [{"id": row.id, "actor": name, "action": row.action, "target": row.target, "created_at": row.created_at} for row, name in rows],
-            "total": db.scalar(select(func.count()).select_from(Audit))}
+def audit_log(q: str = Query('', max_length=100), group: str = Query('', max_length=40), offset: int = Query(0, ge=0), user=Depends(admin), db: Session = Depends(get_db)):
+    filters = [Audit.action.startswith(group + '.', autoescape=True)] if group else []
+    if q:
+        filters.append(or_(*(col.icontains(q, autoescape=True) for col in
+                             (User.full_name, User.username, Audit.target, Audit.action))))
+    rows = db.execute(select(Audit, User.full_name).join(User, User.id == Audit.actor_id).where(*filters).order_by(Audit.id.desc()).offset(offset).limit(50)).all()
+    return {"items": [{"id": row.id, "actor": name, "actor_id": row.actor_id, "action": row.action, "target": row.target, "created_at": row.created_at} for row, name in rows],
+            "total": db.scalar(select(func.count()).select_from(Audit).join(User, User.id == Audit.actor_id).where(*filters))}
 
 
 @router.get("/legacy")
-def legacy(q: str = Query("", max_length=100), offset: int = Query(0, ge=0), user=Depends(admin), db: Session = Depends(get_db)):
+def legacy(section: str = '', q: str = Query("", max_length=100), offset: int = Query(0, ge=0), user=Depends(admin), db: Session = Depends(get_db)):
     filters = [PlatformEntry.section.in_(MODULES), ~PlatformEntry.id.like("cms-%"),
                ~PlatformEntry.id.in_(select(Content.source_entry_id).where(Content.source_entry_id.is_not(None)))]
+    if section:
+        filters.append(PlatformEntry.section == section)
     if q:
         filters.append(PlatformEntry.title.icontains(q, autoescape=True))
     rows = db.scalars(select(PlatformEntry).where(*filters).order_by(PlatformEntry.id).offset(offset).limit(25)).all()
@@ -304,7 +326,7 @@ def adopt(data: Adopt, user=Depends(admin), db: Session = Depends(get_db)):
         raise HTTPException(422, "القسم غير متاح لهذه اللوحة")
     details = entry.details or {}
     try:
-        payload = Payload(questions=(entry.activity or {}).get("questions", []), summary=entry.summary, body=entry.body, source_url=entry.source_url or "", category=entry.category,
+        payload = Payload(competition_key=details.get("competition_key"), questions=(entry.activity or {}).get("questions", []), summary=entry.summary, body=entry.body, source_url=entry.source_url or "", category=entry.category,
                           event_date=entry.event_date, **{key: details[key] for key in ("organizer", "audience", "location", "registration_start", "registration_end", "attachments", "results", "examples") if details.get(key) is not None})
     except ValueError:
         raise HTTPException(422, "بيانات المادة السابقة لا تطابق النموذج؛ راجعي روابطها وأسئلتها قبل نقلها") from None
@@ -318,3 +340,26 @@ def adopt(data: Adopt, user=Depends(admin), db: Session = Depends(get_db)):
     service.audit(db, user, "content.adopt", row.id)
     db.commit()
     return service.serialize(row)
+
+
+def material_feed(db, modules, offset):
+    filters = [PlatformEntry.section.in_(modules), PlatformEntry.published.is_(True),
+               PlatformEntry.archived.is_(False)]
+    items = db.scalars(select(PlatformEntry).where(*filters).order_by(
+        PlatformEntry.published_at.desc(), PlatformEntry.id.desc()).offset(offset).limit(10))
+    return {'items': [dict(content_id=r.id, title=r.title, text=r.body, summary=r.summary,
+                           url=r.source_url, module=r.section, questions=(r.activity or {}).get('questions', []),
+                           media=(r.details or {}).get('media', []),
+                           attachments=(r.details or {}).get('attachments', [])) for r in items],
+            'total': db.scalar(select(func.count()).select_from(PlatformEntry).where(*filters))}
+
+
+@router.get('/family-materials')
+def parent_materials(offset: int = Query(0, ge=0), user=Depends(require_roles('parent')), db=Depends(get_db)):
+    from .catalog import PARENT_MODULES
+    return material_feed(db, PARENT_MODULES, offset)
+
+
+@router.get('/assistant-materials')
+def assistant_materials(offset: int = Query(0, ge=0), db=Depends(get_db)):
+    return material_feed(db, ['assistant'], offset)

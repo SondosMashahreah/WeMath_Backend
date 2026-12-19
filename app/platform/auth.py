@@ -8,6 +8,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.cms.service import audit
 from app.auth.password import hash_password, verify_password
 from app.core.config import settings
 from app.db.database import get_db
@@ -51,6 +52,7 @@ def register(db, data):
         db.add(user)
         db.flush()
         db.add_all([UserRole(user_id=user.id, role_id=role.id), TeacherProfile(user_id=user.id, school=data.school or None)])
+        audit(db, user, 'auth.teacher_register', user.id)
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -62,6 +64,8 @@ def login(db, data):
     user = db.scalar(select(User).where(func.lower(User.username) == data.username))
     if not user or not user.is_active or not verify_password(data.password, user.password_hash) or not is_teacher(db, user):
         raise PlatformError("بيانات دخول المعلّم غير صحيحة", 401)
+    audit(db, user, 'auth.teacher_login', user.id)
+    db.commit()
     return issue_session(db, user)
 
 
@@ -83,5 +87,6 @@ def teacher_required(credentials: HTTPAuthorizationCredentials | None = Depends(
 def logout(db, user):
     # A multi-role user's parent/student session must survive teacher logout.
     db.execute(update(TeacherProfile).where(TeacherProfile.user_id == user.id).values(session_version=TeacherProfile.session_version + 1))
+    audit(db, user, 'auth.teacher_logout', user.id)
     db.commit()
     return {"success": True}

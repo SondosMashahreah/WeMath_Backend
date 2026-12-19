@@ -3,6 +3,7 @@ from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from app.cms.service import audit
 from app.auth.dependencies import get_current_user, require_roles
 from app.auth.jwt import create_access_token
 from app.auth.password import hash_password, verify_password
@@ -23,6 +24,7 @@ def token_for(user, db=None):
 def register(data: RegisterRequest, db: Session = Depends(get_db)):
     try:
         user = create_account(db, data)
+        audit(db, user, 'auth.register', user.id)
         db.commit()
     except (ValueError, IntegrityError) as exc:
         db.rollback()
@@ -36,6 +38,8 @@ def login(data: LoginRequest, db: Session = Depends(get_db)):
     user = authenticate_user(db, data.username, data.password)
     if not user:
         raise HTTPException(401, "اسم المستخدم أو كلمة المرور غير صحيحة، أو الحساب موقوف")
+    audit(db, user, 'auth.login', user.id)
+    db.commit()
     return token_for(user, db)
 
 
@@ -62,6 +66,7 @@ def complete_legacy_profile(data: StudentDetails, user: User = Depends(require_r
     values["track"] = validate_student_track(db, data.grade, data.track)
     for key, value in values.items():
         setattr(profile, key, value)
+    audit(db, user, 'auth.profile', user.id)
     db.commit()
     return user_payload(db, user)
 
@@ -74,6 +79,7 @@ def change_password(data: PasswordChangeRequest, user: User = Depends(get_curren
         raise HTTPException(400, "اختر كلمة مرور جديدة مختلفة")
     user.password_hash = hash_password(data.new_password)
     user.token_version += 1
+    audit(db, user, 'auth.password', user.id)
     db.commit()
     db.refresh(user)
     return token_for(user, db)
@@ -82,4 +88,5 @@ def change_password(data: PasswordChangeRequest, user: User = Depends(get_curren
 @router.post("/logout", status_code=204)
 def logout(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     db.execute(update(User).where(User.id == user.id).values(token_version=User.token_version + 1))
+    audit(db, user, 'auth.logout', user.id)
     db.commit()

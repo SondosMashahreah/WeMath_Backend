@@ -13,7 +13,20 @@ from .generator import MathTemplate, GenerateRequest, generate
 router = APIRouter(prefix='/api/cms/exams', tags=['Exam bank'])
 
 
+Audience = Literal['students', 'parents', 'teachers']
+
+
+def bank_scope(workspace, requested):
+    fixed = workspace.team_type
+    if fixed == 'admin':
+        return requested or 'students'
+    if fixed not in ('students', 'teachers') or requested and fixed != requested:
+        raise HTTPException(403, 'البنك غير متاح لهذه اللوحة')
+    return fixed
+
+
 class BankWrite(Strict):
+    audience: Audience | None = None
     workspace_id: int
     kind: Literal['question', 'template', 'exam']
     title: str = Field(min_length=2, max_length=180)
@@ -35,7 +48,9 @@ class Archive(Strict):
 
 
 def output(row):
-    return {key: getattr(row, key) for key in ('id', 'workspace_id', 'kind', 'title', 'grade', 'topic', 'difficulty', 'payload', 'archived', 'version', 'created_at')}
+    payload = dict(row.payload)
+    audience = payload.pop('_audience', None)
+    return dict(payload=payload, audience=audience, **{key: getattr(row, key) for key in ('id', 'workspace_id', 'kind', 'title', 'grade', 'topic', 'difficulty', 'archived', 'version', 'created_at')})
 
 
 @router.post('/generate')
@@ -49,8 +64,10 @@ def generate_questions(data: GenerateRequest, user=Depends(staff), db: Session =
 
 @router.post('/bank', status_code=201)
 def save_bank(data: BankWrite, user=Depends(staff), db: Session = Depends(get_db)):
-    service.workspace_access(db, user, data.workspace_id, 'quiz')
-    row = ExamBankItem(**data.model_dump(), author_id=user.id)
+    board = service.workspace_access(db, user, data.workspace_id, 'quiz')
+    audience = bank_scope(board, data.audience)
+    row = ExamBankItem(**data.model_dump(exclude={'audience'}), author_id=user.id)
+    row.payload = {**row.payload, '_audience': audience}
     db.add(row)
     db.flush()
     service.audit(db, user, 'exam_bank.create', row.id)
@@ -59,12 +76,14 @@ def save_bank(data: BankWrite, user=Depends(staff), db: Session = Depends(get_db
 
 
 @router.get('/bank')
-def list_bank(workspace_id: int, kind: Literal['question', 'template', 'exam'] | None = None,
+def list_bank(workspace_id: int, audience: Audience | None = None, kind: Literal['question', 'template', 'exam'] | None = None,
               q: str = Query('', max_length=100), grade: int | None = Query(None, ge=1, le=12),
               difficulty: Literal['easy', 'medium', 'hard'] | None = None, archived: bool = False,
               offset: int = Query(0, ge=0), user=Depends(staff), db: Session = Depends(get_db)):
-    service.workspace_access(db, user, workspace_id, 'quiz')
-    filters = [ExamBankItem.workspace_id == workspace_id, ExamBankItem.archived == archived]
+    board = service.workspace_access(db, user, workspace_id, 'quiz')
+    default = bank_scope(board, None)
+    filters = [func.coalesce(ExamBankItem.payload['_audience'].as_string(), default) == bank_scope(board, audience),
+               ExamBankItem.workspace_id == workspace_id, ExamBankItem.archived == archived]
     if kind: filters.append(ExamBankItem.kind == kind)
     if grade: filters.append(ExamBankItem.grade == grade)
     if difficulty: filters.append(ExamBankItem.difficulty == difficulty)

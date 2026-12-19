@@ -11,6 +11,13 @@ MODULES = {**{key: {"label": label, "resource": True, "categories": {}} for key,
            **{key: {"label": SECTION_LABELS[key], "resource": False, "categories": categories} for key, categories in SECTIONS.items() if key in SECTION_LABELS}}
 
 
+PARENT_MODULES = ("parent_quiz", "parent_guide")
+for key, label, category in [("parent_quiz", "اختبار للأهل", "تقييم ذاتي"),
+                              ("parent_guide", "دليل للأهل", "دعم التعلّم"),
+                              ("assistant", "دليل المساعد الذكي", "إرشادات وأسئلة شائعة")]:
+    MODULES[key] = dict(label=label, resource=False, categories={"general": category})
+
+
 def blank_template(module):
     return {"title": "", "summary": "", "body": "", "source_url": "", "lesson_id": "", "category": "",
             "event_date": "", "organizer": "", "audience": "", "location": "", "registration_start": "",

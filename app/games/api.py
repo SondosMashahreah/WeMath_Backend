@@ -104,8 +104,8 @@ def sources(user=Depends(teacher_required),db=Depends(get_db)):
 @router.get('/api/platform/teachers/game-bank')
 def bank(workspace_id:int,q:str=Query('',max_length=100),offset:int=Query(0,ge=0),user=Depends(teacher_required),db=Depends(get_db)):
     cms.workspace_access(db,user,workspace_id,'quiz')
-    filters=[ExamBankItem.workspace_id==workspace_id,ExamBankItem.archived.is_(False),ExamBankItem.kind.in_(['question','exam']),ExamBankItem.title.icontains(q,autoescape=True)]
-    return {'items':[{'id':r.id,'title':r.title,'kind':r.kind,'payload':r.payload} for r in db.scalars(select(ExamBankItem).where(*filters).order_by(ExamBankItem.id.desc()).offset(offset).limit(20))], 'total':db.scalar(select(func.count()).select_from(ExamBankItem).where(*filters))}
+    filters=[func.coalesce(ExamBankItem.payload["_audience"].as_string(), "students") != "parents", ExamBankItem.workspace_id==workspace_id,ExamBankItem.archived.is_(False),ExamBankItem.kind.in_(['question','exam']),ExamBankItem.title.icontains(q,autoescape=True)]
+    return {'items':[{'id':r.id,'title':r.title,'kind':r.kind,'payload':{k:v for k,v in r.payload.items() if k!='_audience'}} for r in db.scalars(select(ExamBankItem).where(*filters).order_by(ExamBankItem.id.desc()).offset(offset).limit(20))], 'total':db.scalar(select(func.count()).select_from(ExamBankItem).where(*filters))}
 
 
 @router.post('/api/platform/teachers/game-generate')

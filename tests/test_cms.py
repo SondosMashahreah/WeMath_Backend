@@ -201,7 +201,7 @@ def test_admin_home_is_unique_private_and_has_all_nine_sections(client):
     assert client.post(path, headers=editor).status_code == 403
     home = client.post(path, headers=admin).json()
     assert client.post(path, headers=admin).json()['id'] == home['id']
-    assert len(home['modules']) == 11 and 'teacher_resources' not in home['modules']
+    assert len(home['modules']) == 14 and 'teacher_resources' not in home['modules']
     assert not home['member_ids']
     assert client.put('/api/cms/workspaces/'+str(home['id']), headers=admin, json={
         'version':1, 'modules':['quiz'], 'name':'بديل', 'member_ids':[uid]}).status_code == 403
