@@ -3,7 +3,7 @@ from zipfile import ZipFile, BadZipFile
 from urllib.parse import quote
 from starlette.concurrency import run_in_threadpool
 from app.auth.dependencies import require_roles
-from . import storage
+from . import storage, r2_video
 from .catalog import MODULES, PARENT_MODULES
 from .models import Content
 import re
@@ -20,6 +20,7 @@ from .catalog import TEACHER_TYPES
 from app.platform.auth import teacher_required
 
 router = APIRouter(tags=['Content media'])
+router.include_router(r2_video.router)
 MEDIA_MODULES = set(MODULES)
 MAX_VIDEO = 64 * 1024 * 1024
 MAX_IMAGE = 8 * 1024 * 1024
@@ -86,7 +87,7 @@ async def upload(request: Request, workspace_id: int, module: str, filename: str
     if kind == 'image' and len(content) > MAX_IMAGE: raise HTTPException(413, 'الحد الأقصى للصورة 8 ميغابايت')
     # Serialize quota checks per workspace; uploaded files remain private until publication.
     db.scalar(select(Workspace).where(Workspace.id == workspace_id).with_for_update())
-    used = db.scalar(select(func.coalesce(func.sum(MediaAsset.size), 0)).where(MediaAsset.workspace_id == workspace_id))
+    used = db.scalar(select(func.coalesce(func.sum(MediaAsset.size), 0)).where(MediaAsset.workspace_id == workspace_id, ~r2_video.in_r2()))
     if used + len(content) > settings.CMS_MEDIA_WORKSPACE_MB * 1024 * 1024:
         raise HTTPException(413, 'مساحة ملفات هذه اللوحة ممتلئة. تواصل مع الأدمن.')
     asset = MediaAsset(id=str(uuid4()), workspace_id=workspace_id, module=module, author_id=user.id,
@@ -101,6 +102,10 @@ async def upload(request: Request, workspace_id: int, module: str, filename: str
 
 
 def media_response(asset, request):
+    if asset.kind == r2_video.PENDING:
+        raise HTTPException(404, 'لم يكتمل رفع الفيديو')
+    if asset.kind == 'video' and asset.data == r2_video.MARKER:
+        return r2_video.playback(asset, request)
     size = asset.size
     start, end, status = 0, size - 1, 200
     headers = {'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'"}

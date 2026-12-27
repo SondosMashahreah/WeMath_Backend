@@ -5,6 +5,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
+    R2_ACCOUNT_ID: str = ""
+    R2_ACCESS_KEY_ID: str = Field(default="", repr=False)
+    R2_SECRET_ACCESS_KEY: str = Field(default="", repr=False)
+    R2_BUCKET: str = "wemath-videos"
+    R2_ENDPOINT_URL: str = ""
+
     CMS_STORAGE: Literal["database", "supabase"] = "database"
     SUPABASE_URL: str = ""
     SUPABASE_SECRET_KEY: str = Field(default="", repr=False)
