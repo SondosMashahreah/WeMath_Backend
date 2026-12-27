@@ -5,7 +5,7 @@ from app.models import CurriculumLesson, User
 from app.platform.models import PlatformEntry
 from app.platform.schemas import AssessmentContent
 from app.services.auth_service import get_user_roles
-from .catalog import TEACHER_LIBRARY, STUDENT_KINDS, MODULES, RESOURCE_LABELS, MAIN, effective_modules
+from .catalog import FAMILY, TEACHER_LIBRARY, STUDENT_KINDS, MODULES, RESOURCE_LABELS, MAIN, effective_modules
 from .models import Audit, Content, Membership, PublishedResource, Workspace, PublishedMedia, StaffProfile
 
 
@@ -87,6 +87,7 @@ def lesson_audience(workspace, module, requested):
 
 
 def validate_publish(db, row):
+    family_meta = None
     from .media import validate_media
     validate_media(db, row.workspace_id, row.module, row.payload, publishing=True)
     data = dict(row.payload)
@@ -114,6 +115,9 @@ def validate_publish(db, row):
         elif row.module in TEACHER_LIBRARY:
             from .teacher_library import validate_teacher
             validate_teacher(db, row.module, data)
+        elif row.module in FAMILY:
+            from .family import snapshot
+            family_meta = snapshot(db, row.module, data)
         elif row.module == 'parent_quiz':
             if not data.get('questions'):
                 raise HTTPException(422, 'أضف أسئلة للاختبار')
@@ -122,10 +126,11 @@ def validate_publish(db, row):
         if row.module in ("competitions", "workshops") and not data.get("event_date"):
             raise HTTPException(422, "موعد الورشة أو المسابقة مطلوب للنشر")
     row.payload = data
+    return family_meta
 
 
 def publish(db, row):
-    validate_publish(db, row)
+    family_meta = validate_publish(db, row)
     data = row.payload
     if row.module in RESOURCE_LABELS:
         workspace = db.get(Workspace, row.workspace_id)
@@ -156,6 +161,8 @@ def publish(db, row):
             entry.details = {**entry.details, "library": data["library"]}
         if row.module == 'competitions' and entry.category == 'scientific':
             entry.details = {**entry.details, 'competition_key': data.get('competition_key')}
+        if family_meta is not None:
+            entry.details = {**entry.details, "family": family_meta}
         entry.published_at = datetime.now(timezone.utc)
 
     from .media import publish_media

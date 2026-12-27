@@ -355,9 +355,11 @@ def material_feed(db, modules, offset):
 
 
 @router.get('/family-materials')
-def parent_materials(offset: int = Query(0, ge=0), user=Depends(require_roles('parent')), db=Depends(get_db)):
-    from .catalog import PARENT_MODULES
-    return material_feed(db, PARENT_MODULES, offset)
+def parent_materials(offset: int = Query(0, ge=0), module: str = "", child_id: int | None = None,
+                     level: str = "", q: str = Query("", max_length=100),
+                     user=Depends(require_roles('parent')), db=Depends(get_db)):
+    from .family import feed
+    return feed(db, user.id, module, child_id, level, q, offset)
 
 
 @router.get('/assistant-materials')

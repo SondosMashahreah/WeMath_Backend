@@ -23,7 +23,7 @@ router = APIRouter(tags=['Content media'])
 router.include_router(r2_video.router)
 MEDIA_MODULES = set(MODULES)
 MAX_VIDEO = 64 * 1024 * 1024
-HTML_MODULES = {"student_library", "game", "activity", "story_video"}
+HTML_MODULES = {"parent_games", "student_library", "game", "activity", "story_video"}
 MAX_HTML = 10 * 1024 * 1024
 MAX_IMAGE = 8 * 1024 * 1024
 
@@ -130,7 +130,7 @@ async def upload(request: Request, workspace_id: int, module: str, filename: str
         raise HTTPException(422, 'الصوت متاح في مكتبة الطالب فقط')
     html = filename.lower().endswith(('.html', '.htm'))
     if html and module not in HTML_MODULES:
-        raise HTTPException(422, 'ملفات HTML متاحة للعبة والنشاط والقصة فقط')
+        raise HTTPException(422, 'هذا القسم لا يدعم ملفات HTML')
     content = bytearray()
     async for chunk in request.stream():
         if audio and len(content) + len(chunk) > 25*1024*1024:

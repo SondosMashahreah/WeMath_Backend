@@ -33,7 +33,20 @@ SCOPES = {k: v[1] for k, v in TYPES.items()}
 
 MODULES[KEY] = dict(label="مكتبة الطالب", resource=False, categories=LABELS, scopes=SCOPES)
 
-PARENT_MODULES = ("parent_quiz", "parent_guide")
+LEVELS = {"support": "دعم الأساسيات", "practice": "تثبيت المهارات", "enrich": "إثراء وتحدٍّ"}
+FAMILY = {
+    "parent_home": "أنشطة رياضية منزلية مع الأبناء",
+    "parent_lesson": "كيف أشرح لطفلي هذا الدرس؟",
+    "parent_difficulties": "صعوبات تعلّم الرياضيات",
+    "parent_anxiety": "التعامل مع الخوف من الرياضيات",
+    "parent_games": "ألعاب عائلية تعليمية",
+    "parent_video": "فيديوهات توعوية للأهل",
+    "parent_weekly": "خطط المتابعة الأسبوعية",
+}
+PARENT_MODULES = ("parent_quiz", "parent_guide", *FAMILY)
+for key, label in FAMILY.items():
+    MODULES[key] = dict(label=label, resource=False, family=True,
+                        categories=LEVELS if key == "parent_weekly" else {"general": label})
 for key, label, category in [("parent_quiz", "اختبار للأهل", "تقييم ذاتي"),
                               ("parent_guide", "دليل للأهل", "دعم التعلّم"),
                               ("assistant", "دليل المساعد الذكي", "إرشادات وأسئلة شائعة")]:

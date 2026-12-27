@@ -97,6 +97,16 @@ class LibraryMetadata(Strict):
 
 
 class Payload(Strict):
+    family_grade: int | None = Field(default=None, ge=1, le=12)
+    week: list[str] = Field(default_factory=list, max_length=7)
+
+    @field_validator("week")
+    @classmethod
+    def validate_days(cls, days):
+        if any(len(day) > 1200 for day in days):
+            raise ValueError("الحد الأقصى لليوم ١٢٠٠ حرف")
+        return days
+
     library: LibraryMetadata | None = None
     word_sources: list[str] = Field(default_factory=list, max_length=30)
     competition_key: Literal["local-math-tools", "local-inclusive-math-tools", "local-super-pi"] | None = None
