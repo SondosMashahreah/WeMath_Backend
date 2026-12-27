@@ -1,3 +1,4 @@
+from app.daily.api import router as daily_router
 from app.activities.api import router as activities_router
 import app.activities.dashboard  # Registers the student dashboard on the activity router.
 from time import perf_counter
@@ -61,6 +62,7 @@ app.add_middleware(
 
 install_platform(app)
 app.include_router(ai_router)
+app.include_router(daily_router)
 app.include_router(cms_router)
 app.include_router(management_router)
 app.include_router(games_router)
