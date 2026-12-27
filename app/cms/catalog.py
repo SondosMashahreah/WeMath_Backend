@@ -55,3 +55,22 @@ def effective_modules(workspace):
     if workspace.team_type == MAIN:
         return list(MODULES)
     return [key for key in TEAM_MODULES.get(workspace.team_type, ()) if key in workspace.modules]
+
+# Separate grants, independent of teacher lesson resources and student supplements.
+TEACHER_LIBRARY = {
+    "t_plans": ("الخطط الفصلية والسنوية", ("book", "year")),
+    "t_guide": ("دليل المعلم", ("book",)),
+    "t_aids": ("الوسائل التعليمية", ("unit", "lesson")),
+    "t_methods": ("استراتيجيات التدريس", ("book", "unit", "lesson")),
+    "t_diagnostic": ("الاختبارات التشخيصية", ("unit",)),
+    "t_remedial": ("الخطط العلاجية", ("unit", "lesson")),
+    "t_enrichment": ("الخطط الإثرائية", ("unit", "lesson")),
+    "t_rubrics": ("أدوات التقييم", ("book", "unit", "lesson")),
+    "t_slides": ("العروض التقديمية", ("unit", "lesson")),
+    "t_practice": ("التجارب الصفية الناجحة", ("book", "unit", "lesson")),
+}
+_LEVELS = dict(year="خطة سنوية لكل فصول الصف والمسار", book="الفصل الدراسي", unit="الوحدة", lesson="الدرس")
+for key, (label, levels) in TEACHER_LIBRARY.items():
+    MODULES[key] = dict(label=label, resource=False, teacherLibrary=True,
+                        categories={v: _LEVELS[v] for v in levels}, scopes={v: v for v in levels})
+TEAM_MODULES["teachers"] = (*TEACHER_KINDS, *TEACHER_LIBRARY)

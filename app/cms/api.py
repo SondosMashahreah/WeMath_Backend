@@ -180,7 +180,7 @@ def list_content(area: str = '', team_type: Literal["students", "teachers", "oth
                ((Content.workspace_id == row.id) & Content.module.in_(effective_modules(row))) for row in workspaces]
     filters = [or_(*allowed) if allowed else Content.id == -1, Content.module.in_(MODULES)]
     if area:
-        from .catalog import PARENT_MODULES
+        from .catalog import PARENT_MODULES, TEACHER_LIBRARY
         if area in ('students', 'teachers'):
             teams = [w.id for w in workspaces if w.team_type == area]
             mains = [w.id for w in workspaces if w.team_type == MAIN]
@@ -188,7 +188,7 @@ def list_content(area: str = '', team_type: Literal["students", "teachers", "oth
                                      'students')
             scope = audience == area
             if area == 'teachers':
-                scope = or_(scope, Content.module == 'plan')
+                scope = or_(scope, Content.module.in_(("plan", "class_activity", *TEACHER_LIBRARY)))
             filters.extend([Content.module.in_(TEAM_MODULES[area]),
                             or_(Content.workspace_id.in_(teams), Content.workspace_id.in_(mains) & scope)])
         elif area == 'parents':

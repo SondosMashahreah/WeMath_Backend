@@ -5,7 +5,7 @@ from app.models import CurriculumLesson, User
 from app.platform.models import PlatformEntry
 from app.platform.schemas import AssessmentContent
 from app.services.auth_service import get_user_roles
-from .catalog import STUDENT_KINDS, MODULES, RESOURCE_LABELS, MAIN, effective_modules
+from .catalog import TEACHER_LIBRARY, STUDENT_KINDS, MODULES, RESOURCE_LABELS, MAIN, effective_modules
 from .models import Audit, Content, Membership, PublishedResource, Workspace, PublishedMedia, StaffProfile
 
 
@@ -111,6 +111,9 @@ def validate_publish(db, row):
         if row.module == 'student_library':
             from .student_library import validate
             validate(db, data)
+        elif row.module in TEACHER_LIBRARY:
+            from .teacher_library import validate_teacher
+            validate_teacher(db, row.module, data)
         elif row.module == 'parent_quiz':
             if not data.get('questions'):
                 raise HTTPException(422, 'أضف أسئلة للاختبار')
@@ -149,7 +152,7 @@ def publish(db, row):
         entry.activity = AssessmentContent.model_validate({"questions": data["questions"], "instructions": ""}).model_dump() if data.get("questions") else None
         entry.details = {key: data[key] for key in ("organizer", "audience", "location", "registration_start", "registration_end", "attachments", "results", "examples")}
         entry.details = {**entry.details, "media": data.get("media", []), "game": data.get("game")}
-        if row.module == 'student_library':
+        if row.module == "student_library" or row.module in TEACHER_LIBRARY:
             entry.details = {**entry.details, "library": data["library"]}
         if row.module == 'competitions' and entry.category == 'scientific':
             entry.details = {**entry.details, 'competition_key': data.get('competition_key')}

@@ -79,7 +79,7 @@ def multipart(a):
 
 
 def guard(db, user, workspace, module):
-    if module not in MODULES or module == 'worksheet':
+    if module not in MODULES or module == 'worksheet' or MODULES[module].get('teacherLibrary'):
         raise HTTPException(422, 'هذا القسم لا يقبل الفيديو')
     service.workspace_access(db, user, workspace, module)
 

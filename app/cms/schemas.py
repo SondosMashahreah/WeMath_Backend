@@ -36,7 +36,7 @@ class WorkspaceWrite(Strict):
 
     team_type: TeamType = "other"
     name: str = Field(min_length=2, max_length=150)
-    modules: list[str] = Field(min_length=1, max_length=10)
+    modules: list[str] = Field(min_length=1, max_length=max(map(len, TEAM_MODULES.values())))
     member_ids: list[int] = Field(default_factory=list, max_length=500)
     can_publish: bool = False
     active: bool = True
@@ -59,7 +59,7 @@ class StaffCreate(AccountCredentials):
     email: EmailStr
     team_type: TeamType = "other"
     create_workspace: bool = False
-    modules: list[str] = Field(default_factory=lambda data: list(TEAM_MODULES[data["team_type"]]), min_length=1, max_length=10)
+    modules: list[str] = Field(default_factory=lambda data: list(TEAM_MODULES[data["team_type"]]), min_length=1, max_length=max(map(len, TEAM_MODULES.values())))
 
     @field_validator("modules")
     @classmethod

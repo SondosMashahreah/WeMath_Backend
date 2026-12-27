@@ -4,7 +4,7 @@ from urllib.parse import quote
 from starlette.concurrency import run_in_threadpool
 from app.auth.dependencies import require_roles
 from . import storage, r2_video
-from .catalog import MODULES, PARENT_MODULES
+from .catalog import MODULES, PARENT_MODULES, TEACHER_LIBRARY
 from .models import Content
 import re
 from uuid import uuid4
@@ -140,9 +140,9 @@ async def upload(request: Request, workspace_id: int, module: str, filename: str
         if len(content) + len(chunk) > MAX_VIDEO: raise HTTPException(413, 'الحد الأقصى للفيديو 64 ميغابايت والصورة 8 ميغابايت')
         content.extend(chunk)
     kind, mime = identify(content, filename)
-    if module == 'student_library' and kind == 'video':
+    if (module == 'student_library' or module in TEACHER_LIBRARY) and kind == 'video':
         raise HTTPException(422, 'ارفعي الفيديو في قسم الفيديو')
-    if kind == 'document' and not (module == 'student_library' and mime == 'application/pdf') and len(content) > 25*1024*1024: raise HTTPException(413, 'حد المستند 25 ميغابايت')
+    if kind == 'document' and not ((module == 'student_library' or module in TEACHER_LIBRARY) and mime == 'application/pdf') and len(content) > 25*1024*1024: raise HTTPException(413, 'حد المستند 25 ميغابايت')
     if module == 'film' and kind != 'video': raise HTTPException(422, 'اختر ملف فيديو')
     if module == 'worksheet' and kind == 'video': raise HTTPException(422, 'اختر صورة أو مستندًا')
     if kind == 'image' and len(content) > MAX_IMAGE: raise HTTPException(413, 'الحد الأقصى للصورة 8 ميغابايت')
@@ -153,7 +153,10 @@ async def upload(request: Request, workspace_id: int, module: str, filename: str
         raise HTTPException(413, 'مساحة ملفات هذه اللوحة ممتلئة. تواصل مع الأدمن.')
     asset = MediaAsset(id=str(uuid4()), workspace_id=workspace_id, module=module, author_id=user.id,
                        filename=filename.replace('\\', '/').split('/')[-1], kind=kind, mime=mime, size=len(content), data=bytes(content))
-    if settings.CMS_STORAGE == 'supabase':
+    if module in TEACHER_LIBRARY and r2_video.configured():
+        await run_in_threadpool(store_teacher_file, asset)
+        asset.data = TEACHER_MARKER
+    elif settings.CMS_STORAGE == 'supabase':
         await run_in_threadpool(storage.store, asset, bytes(content))
         asset.data = b''
     db.add(asset)
@@ -186,7 +189,8 @@ def media_response(asset, request):
         status = 206
         headers['Content-Range'] = f'bytes {start}-{end}/{size}'
     headers['Content-Length'] = str(end - start + 1)
-    return Response(content=storage.read(asset, start, end), status_code=status, media_type=asset.mime, headers=headers)
+    reader = read_teacher_file if asset.module in TEACHER_LIBRARY and asset.data == TEACHER_MARKER else storage.read
+    return Response(content=reader(asset, start, end), status_code=status, media_type=asset.mime, headers=headers)
 
 
 @router.get('/api/cms/media/{asset_id}')
@@ -210,7 +214,7 @@ def library_file(asset_id: str, request: Request, user=Depends(require_roles('st
 @router.get('/api/media/{asset_id}')
 def public_media(asset_id: str, request: Request, db=Depends(get_db)):
     teacher_ids = select(PublishedResource.content_id).where(PublishedResource.resource_type.in_((*TEACHER_TYPES, "class_activity")))
-    private_ids = select(Content.id).where(Content.module.in_((*PARENT_MODULES, 'student_library')))
+    private_ids = select(Content.id).where(Content.module.in_((*PARENT_MODULES, *TEACHER_LIBRARY, 'student_library')))
     if not db.scalar(select(PublishedMedia.asset_id).where(
             ~PublishedMedia.content_id.in_(private_ids),
             PublishedMedia.asset_id == asset_id, ~PublishedMedia.content_id.in_(teacher_ids)).limit(1)):
@@ -243,4 +247,46 @@ def family_file(asset_id: str, request: Request, user=Depends(require_roles('par
     asset = db.get(MediaAsset, asset_id) if allowed else None
     if not asset:
         raise HTTPException(404, 'الملف غير منشور')
+    return media_response(asset, request)
+
+
+# Two bytes cannot be a valid image or office document.
+TEACHER_MARKER = b'T2'
+
+
+def teacher_object(asset):
+    return dict(Bucket=settings.R2_BUCKET, Key='teacher/' + storage.object_key(asset))
+
+
+@r2_video.storage_errors
+def store_teacher_file(asset):
+    r2_video.client().put_object(**teacher_object(asset), Body=asset.data, ContentType=asset.mime)
+
+
+@r2_video.storage_errors
+def read_teacher_file(asset, start, end):
+    response = r2_video.client().get_object(**teacher_object(asset), Range=f'bytes={start}-{end}')
+    stream = response['Body']
+    try:
+        data = stream.read()
+    finally:
+        stream.close()
+    if len(data) != end - start + 1:
+        raise HTTPException(502, 'الملف غير مكتمل')
+    return data
+
+
+@router.get('/api/platform/teachers/materials')
+def teacher_materials(book: str, unit: str = '', lesson: str = '',
+                      user=Depends(teacher_required), db=Depends(get_db)):
+    from .teacher_library import listing
+    return listing(db, book, unit, lesson)
+
+
+@router.get('/api/platform/teachers/materials/media/{asset_id}')
+def teacher_file(asset_id: str, request: Request, user=Depends(teacher_required), db=Depends(get_db)):
+    from .teacher_library import has_file
+    asset = db.get(MediaAsset, asset_id)
+    if not asset or asset.module not in TEACHER_LIBRARY or not has_file(db, asset):
+        raise HTTPException(404, 'الملف غير متاح')
     return media_response(asset, request)
