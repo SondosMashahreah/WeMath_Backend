@@ -78,7 +78,7 @@ class StaffUpdate(Strict):
 
 class MediaReference(Strict):
     asset_id: str = Field(pattern=r"^[0-9a-f-]{36}$")
-    kind: Literal["image", "video", "document"]
+    kind: Literal["image", "video", "document", "html"]
     extension: Literal["", "pdf", "docx", "xlsx", "pptx"] = ""
     alt: str = Field(default="", max_length=300)
     caption: str = Field(default="", max_length=1000)

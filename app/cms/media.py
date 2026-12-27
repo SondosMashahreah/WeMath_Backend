@@ -23,6 +23,8 @@ router = APIRouter(tags=['Content media'])
 router.include_router(r2_video.router)
 MEDIA_MODULES = set(MODULES)
 MAX_VIDEO = 64 * 1024 * 1024
+HTML_MODULES = {"game", "activity", "story_video"}
+MAX_HTML = 10 * 1024 * 1024
 MAX_IMAGE = 8 * 1024 * 1024
 
 
@@ -31,6 +33,17 @@ OFFICE = {'docx':'word/document.xml', 'xlsx':'xl/workbook.xml', 'pptx':'ppt/pres
 
 def identify(data, filename=''):
     suffix = filename.rsplit('.', 1)[-1].lower()
+    if filename.lower().endswith(('.html', '.htm')):
+        if len(data) > MAX_HTML:
+            raise HTTPException(413, 'حد ملف HTML هو 10 ميغابايت')
+        try:
+            source = data.decode('utf-8-sig')
+        except UnicodeDecodeError:
+            raise HTTPException(422, 'احفظ ملف HTML بترميز UTF-8') from None
+        if '\x00' in source or not re.search(r'<(?:html|head|body|main|section|div|p|h[1-6]|article|canvas|svg|script|img|button)\b[^>]*>', source, re.I):
+            raise HTTPException(422, 'اختر ملف HTML يحتوي على عناصر الصفحة')
+        # Serve as inert bytes. Only the isolated frontend player runs the document.
+        return 'html', 'application/octet-stream'
     if data.startswith(b'PK\x03\x04') and suffix in OFFICE and len(data) <= 25*1024*1024:
         try:
             with ZipFile(BytesIO(data)) as z:
@@ -66,6 +79,8 @@ def validate_media(db, workspace_id, module, payload, publishing=False):
         asset = db.get(MediaAsset, ref['asset_id'])
         if not asset or (asset.workspace_id, asset.module, asset.kind) != (workspace_id, module, ref['kind']):
             raise HTTPException(422, 'الملف غير موجود أو لا ينتمي إلى لوحة وقسم المادة')
+        if asset.kind == 'html' and module not in HTML_MODULES:
+            raise HTTPException(422, 'هذا القسم لا يدعم HTML')
         if asset.kind == 'document':
             ref['extension'] = 'pdf' if asset.mime == 'application/pdf' else asset.filename.rsplit('.', 1)[-1].lower()
         if publishing and asset.kind == 'image' and not ref['alt'].strip():
@@ -76,8 +91,13 @@ def validate_media(db, workspace_id, module, payload, publishing=False):
 async def upload(request: Request, workspace_id: int, module: str, filename: str = Query(max_length=180), user=Depends(staff), db=Depends(get_db)):
     service.workspace_access(db, user, workspace_id, module)
     if module not in MEDIA_MODULES: raise HTTPException(422, 'القسم لا يدعم رفع الوسائط')
+    html = filename.lower().endswith(('.html', '.htm'))
+    if html and module not in HTML_MODULES:
+        raise HTTPException(422, 'ملفات HTML متاحة للعبة والنشاط والقصة فقط')
     content = bytearray()
     async for chunk in request.stream():
+        if html and len(content) + len(chunk) > MAX_HTML:
+            raise HTTPException(413, 'حد ملف HTML هو 10 ميغابايت')
         if len(content) + len(chunk) > MAX_VIDEO: raise HTTPException(413, 'الحد الأقصى للفيديو 64 ميغابايت والصورة 8 ميغابايت')
         content.extend(chunk)
     kind, mime = identify(content, filename)
@@ -109,6 +129,8 @@ def media_response(asset, request):
     size = asset.size
     start, end, status = 0, size - 1, 200
     headers = {'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'"}
+    if asset.kind == 'html':
+        headers['Content-Disposition'] = 'attachment; filename=lesson.txt'
     if asset.kind == 'document':
         name = asset.filename.rsplit('.', 1)[0] + '.pdf' if asset.mime == 'application/pdf' else asset.filename
         headers['Content-Disposition'] = "attachment; filename*=UTF-8''" + quote(name, safe='')
@@ -136,7 +158,7 @@ def private_media(asset_id: str, request: Request, user=Depends(staff), db=Depen
 
 @router.get('/api/media/{asset_id}')
 def public_media(asset_id: str, request: Request, db=Depends(get_db)):
-    teacher_ids = select(PublishedResource.content_id).where(PublishedResource.resource_type.in_(TEACHER_TYPES))
+    teacher_ids = select(PublishedResource.content_id).where(PublishedResource.resource_type.in_((*TEACHER_TYPES, "class_activity")))
     parent_ids = select(Content.id).where(Content.module.in_(PARENT_MODULES))
     if not db.scalar(select(PublishedMedia.asset_id).where(
             ~PublishedMedia.content_id.in_(parent_ids),

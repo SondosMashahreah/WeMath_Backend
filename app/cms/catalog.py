@@ -2,7 +2,7 @@ from app.platform.domain import SECTIONS
 
 SHARED = {"worksheet": "ورقة عمل", "class_activity": "نشاط صفي", "quiz": "بنك الاختبارات", "activity": "نشاط",
           "film": "فيديو", "story_video": "قصة"}
-STUDENT_KINDS = (*SHARED, "game")
+STUDENT_KINDS = tuple(k for k in SHARED if k != "class_activity") + ("game",)
 TEACHER_KINDS = ("plan", *SHARED)
 TEACHER_TYPES = tuple("teacher_" + kind for kind in TEACHER_KINDS)
 RESOURCE_LABELS = {"plan": "دفتر التحضير", **SHARED, "game": "لعبة"}

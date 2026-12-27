@@ -79,7 +79,7 @@ def serialize(row):
 def lesson_audience(workspace, module, requested):
     if module not in RESOURCE_LABELS:
         return None
-    fixed = {"plan": "teachers", "game": "students"}.get(module)
+    fixed = {"plan": "teachers", "class_activity": "teachers", "game": "students"}.get(module)
     audience = (fixed or requested or "students") if workspace.team_type == MAIN else workspace.team_type
     if audience not in ("students", "teachers") or (fixed and fixed != audience) or (requested and requested != audience):
         raise HTTPException(422, "الجمهور لا يتوافق مع نوع اللوحة أو المورد")
@@ -172,4 +172,4 @@ def live_resources(db, lesson_id, defaults):
     from app.games.models import TeacherGame
     for game in db.scalars(select(TeacherGame).where(TeacherGame.published_lesson_id == lesson_id, TeacherGame.published_payload.is_not(None)).order_by(TeacherGame.id)):
         grouped.setdefault('game', []).append(game.published_payload)
-    return [{**resource, "demo": False, "text": "", "url": None, "items": grouped[resource["id"]]} if resource["id"] in grouped else resource for resource in defaults]
+    return [{**resource, "demo": False, "text": "", "url": None, "items": grouped[resource["id"]]} if resource["id"] in grouped else resource for resource in defaults if resource["id"] != "class_activity"]

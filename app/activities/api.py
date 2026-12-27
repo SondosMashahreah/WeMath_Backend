@@ -25,7 +25,7 @@ def ready(db=Depends(get_db)):
 
 router.dependencies.append(Depends(ready))
 UUID_PATTERN = r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-Activity = Literal['quiz','worksheet','class_activity','film','activity','game','story_video']
+Activity = Literal['quiz','worksheet','film','activity','game','story_video']
 
 
 def digest(value):
@@ -146,7 +146,7 @@ def save(attempt_id:str,data:Save,user=Depends(student),db=Depends(get_db)):
 def recent(offset:int=Query(0,ge=0),user=Depends(student),db=Depends(get_db)):
     newer=aliased(ActivityAttempt)
     superseded=exists(select(newer.id).where(newer.student_id==ActivityAttempt.student_id,newer.lesson_id==ActivityAttempt.lesson_id,newer.activity==ActivityAttempt.activity,newer.resource_key==ActivityAttempt.resource_key,or_(newer.started_at>ActivityAttempt.started_at,and_(newer.started_at==ActivityAttempt.started_at,newer.id>ActivityAttempt.id))))
-    rows=db.scalars(select(ActivityAttempt).where(ActivityAttempt.student_id==user.id,~superseded).order_by(ActivityAttempt.updated_at.desc(),ActivityAttempt.id.desc()).offset(offset).limit(20)).all()
+    rows=db.scalars(select(ActivityAttempt).where(ActivityAttempt.student_id==user.id,ActivityAttempt.activity!="class_activity",~superseded).order_by(ActivityAttempt.updated_at.desc(),ActivityAttempt.id.desc()).offset(offset).limit(20)).all()
     items=[]
     for row in rows:
         try:
