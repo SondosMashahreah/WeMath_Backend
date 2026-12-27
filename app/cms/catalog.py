@@ -11,6 +11,28 @@ MODULES = {**{key: {"label": label, "resource": True, "categories": {}} for key,
            **{key: {"label": SECTION_LABELS[key], "resource": False, "categories": categories} for key, categories in SECTIONS.items() if key in SECTION_LABELS}}
 
 
+KEY = "student_library"
+# Scope is derived from the category, never from a client-selected audience.
+TYPES = {
+    "textbook": ("الكتب المدرسية", "book"),
+    "past_exam": ("الاختبارات السابقة", "book"),
+    "dictionary": ("قاموس الرياضيات", "book"),
+    "summary": ("ملخصات الوحدات", "unit"),
+    "map": ("الخرائط الذهنية", "unit"),
+    "formula": ("بنك القوانين", "lesson"),
+    "solution": ("حلول الكتاب المدرسي", "lesson"),
+    "mistake": ("الأخطاء الشائعة", "lesson"),
+    "life": ("الرياضيات في حياتنا", "lesson"),
+    "audio": ("المحتوى الصوتي", "lesson"),
+    "support": ("مواد علاجية", "lesson"),
+    "extension": ("مواد إثرائية", "lesson"),
+}
+LABELS = {k: v[0] for k, v in TYPES.items()}
+SCOPES = {k: v[1] for k, v in TYPES.items()}
+
+
+MODULES[KEY] = dict(label="مكتبة الطالب", resource=False, categories=LABELS, scopes=SCOPES)
+
 PARENT_MODULES = ("parent_quiz", "parent_guide")
 for key, label, category in [("parent_quiz", "اختبار للأهل", "تقييم ذاتي"),
                               ("parent_guide", "دليل للأهل", "دعم التعلّم"),
@@ -23,7 +45,7 @@ def blank_template(module):
             "event_date": "", "organizer": "", "audience": "", "location": "", "registration_start": "",
             "registration_end": "", "attachments": [], "questions": [], "results": "", "examples": []}
 
-TEAM_MODULES = {"students": STUDENT_KINDS, "teachers": TEACHER_KINDS,
+TEAM_MODULES = {"students": (*STUDENT_KINDS, KEY), "teachers": TEACHER_KINDS,
                 "other": tuple(SECTION_LABELS)}
 MAIN = "admin"
 

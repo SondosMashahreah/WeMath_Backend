@@ -23,7 +23,7 @@ router = APIRouter(tags=['Content media'])
 router.include_router(r2_video.router)
 MEDIA_MODULES = set(MODULES)
 MAX_VIDEO = 64 * 1024 * 1024
-HTML_MODULES = {"game", "activity", "story_video"}
+HTML_MODULES = {"student_library", "game", "activity", "story_video"}
 MAX_HTML = 10 * 1024 * 1024
 MAX_IMAGE = 8 * 1024 * 1024
 
@@ -31,7 +31,41 @@ MAX_IMAGE = 8 * 1024 * 1024
 OFFICE = {'docx':'word/document.xml', 'xlsx':'xl/workbook.xml', 'pptx':'ppt/presentation.xml'}
 
 
+def mp3_frame(data, offset):
+    # ISO MPEG Layer III header. Verify a second frame at the computed boundary.
+    if offset + 4 > len(data):
+        return 0
+    a, b, c, _ = data[offset:offset + 4]
+    version, rate, frequency = (b >> 3) & 3, c >> 4, (c >> 2) & 3
+    if a != 255 or b & 0xE6 != 0xE2 or version == 1 or rate in (0, 15) or frequency == 3:
+        return 0
+    rates = (0,32,40,48,56,64,80,96,112,128,160,192,224,256,320) if version == 3 else (
+        0,8,16,24,32,40,48,56,64,80,96,112,128,144,160)
+    hz = (44100,48000,32000)[frequency] // {3:1, 2:2, 0:4}[version]
+    return (144000 if version == 3 else 72000) * rates[rate] // hz + ((c >> 1) & 1)
+
+
+def valid_mp3(data):
+    offset = 0
+    if data.startswith(b'ID3') and len(data) >= 10:
+        for byte in data[6:10]:
+            if byte > 127:
+                return False
+            offset = offset * 128 + byte
+        offset += 10
+    for _ in range(2):
+        length = mp3_frame(data, offset)
+        if not length:
+            return False
+        offset += length
+    return offset <= len(data)
+
+
 def identify(data, filename=''):
+    if filename.lower().endswith('.mp3'):
+        if not valid_mp3(data):
+            raise HTTPException(415, 'ملف MP3 غير صالح')
+        return 'audio', 'audio/mpeg'
     suffix = filename.rsplit('.', 1)[-1].lower()
     if filename.lower().endswith(('.html', '.htm')):
         if len(data) > MAX_HTML:
@@ -91,17 +125,24 @@ def validate_media(db, workspace_id, module, payload, publishing=False):
 async def upload(request: Request, workspace_id: int, module: str, filename: str = Query(max_length=180), user=Depends(staff), db=Depends(get_db)):
     service.workspace_access(db, user, workspace_id, module)
     if module not in MEDIA_MODULES: raise HTTPException(422, 'القسم لا يدعم رفع الوسائط')
+    audio = filename.lower().endswith('.mp3')
+    if audio and module != 'student_library':
+        raise HTTPException(422, 'الصوت متاح في مكتبة الطالب فقط')
     html = filename.lower().endswith(('.html', '.htm'))
     if html and module not in HTML_MODULES:
         raise HTTPException(422, 'ملفات HTML متاحة للعبة والنشاط والقصة فقط')
     content = bytearray()
     async for chunk in request.stream():
+        if audio and len(content) + len(chunk) > 25*1024*1024:
+            raise HTTPException(413, 'حد الصوت 25 ميغابايت')
         if html and len(content) + len(chunk) > MAX_HTML:
             raise HTTPException(413, 'حد ملف HTML هو 10 ميغابايت')
         if len(content) + len(chunk) > MAX_VIDEO: raise HTTPException(413, 'الحد الأقصى للفيديو 64 ميغابايت والصورة 8 ميغابايت')
         content.extend(chunk)
     kind, mime = identify(content, filename)
-    if kind == 'document' and len(content) > 25*1024*1024: raise HTTPException(413, 'حد المستند 25 ميغابايت')
+    if module == 'student_library' and kind == 'video':
+        raise HTTPException(422, 'ارفعي الفيديو في قسم الفيديو')
+    if kind == 'document' and not (module == 'student_library' and mime == 'application/pdf') and len(content) > 25*1024*1024: raise HTTPException(413, 'حد المستند 25 ميغابايت')
     if module == 'film' and kind != 'video': raise HTTPException(422, 'اختر ملف فيديو')
     if module == 'worksheet' and kind == 'video': raise HTTPException(422, 'اختر صورة أو مستندًا')
     if kind == 'image' and len(content) > MAX_IMAGE: raise HTTPException(413, 'الحد الأقصى للصورة 8 ميغابايت')
@@ -156,12 +197,22 @@ def private_media(asset_id: str, request: Request, user=Depends(staff), db=Depen
     return media_response(asset, request)
 
 
+@router.get('/api/learning/library/media/{asset_id}')
+def library_file(asset_id: str, request: Request, user=Depends(require_roles('student')), db=Depends(get_db)):
+    from .student_library import authorize_file
+    authorize_file(db, user.id, asset_id)
+    asset = db.get(MediaAsset, asset_id)
+    if not asset or asset.module != 'student_library':
+        raise HTTPException(404, 'الملف غير موجود')
+    return media_response(asset, request)
+
+
 @router.get('/api/media/{asset_id}')
 def public_media(asset_id: str, request: Request, db=Depends(get_db)):
     teacher_ids = select(PublishedResource.content_id).where(PublishedResource.resource_type.in_((*TEACHER_TYPES, "class_activity")))
-    parent_ids = select(Content.id).where(Content.module.in_(PARENT_MODULES))
+    private_ids = select(Content.id).where(Content.module.in_((*PARENT_MODULES, 'student_library')))
     if not db.scalar(select(PublishedMedia.asset_id).where(
-            ~PublishedMedia.content_id.in_(parent_ids),
+            ~PublishedMedia.content_id.in_(private_ids),
             PublishedMedia.asset_id == asset_id, ~PublishedMedia.content_id.in_(teacher_ids)).limit(1)):
         raise HTTPException(404, 'الملف غير منشور')
     asset = db.get(MediaAsset, asset_id)

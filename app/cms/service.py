@@ -108,7 +108,10 @@ def validate_publish(db, row):
     else:
         if data.get("category") not in MODULES[row.module]["categories"]:
             raise HTTPException(422, "اختر تصنيفًا صحيحًا")
-        if row.module == 'parent_quiz':
+        if row.module == 'student_library':
+            from .student_library import validate
+            validate(db, data)
+        elif row.module == 'parent_quiz':
             if not data.get('questions'):
                 raise HTTPException(422, 'أضف أسئلة للاختبار')
         elif not data.get("body") or not data.get("summary"):
@@ -146,6 +149,8 @@ def publish(db, row):
         entry.activity = AssessmentContent.model_validate({"questions": data["questions"], "instructions": ""}).model_dump() if data.get("questions") else None
         entry.details = {key: data[key] for key in ("organizer", "audience", "location", "registration_start", "registration_end", "attachments", "results", "examples")}
         entry.details = {**entry.details, "media": data.get("media", []), "game": data.get("game")}
+        if row.module == 'student_library':
+            entry.details = {**entry.details, "library": data["library"]}
         if row.module == 'competitions' and entry.category == 'scientific':
             entry.details = {**entry.details, 'competition_key': data.get('competition_key')}
         entry.published_at = datetime.now(timezone.utc)

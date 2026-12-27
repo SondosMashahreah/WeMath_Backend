@@ -78,13 +78,26 @@ class StaffUpdate(Strict):
 
 class MediaReference(Strict):
     asset_id: str = Field(pattern=r"^[0-9a-f-]{36}$")
-    kind: Literal["image", "video", "document", "html"]
+    kind: Literal["image", "video", "document", "html", "audio"]
     extension: Literal["", "pdf", "docx", "xlsx", "pptx"] = ""
     alt: str = Field(default="", max_length=300)
     caption: str = Field(default="", max_length=1000)
 
 
+class LibraryMetadata(Strict):
+    book: str = Field(default="", max_length=200)
+    unit: str = Field(default="", max_length=200)
+    lesson: str = Field(default="", max_length=200)
+    page: int | None = Field(default=None, ge=1, le=9999)
+    question: str = Field(default="", max_length=80)
+    year: int | None = Field(default=None, ge=1900, le=2199)
+    english: str = Field(default="", max_length=180)
+    symbol: str = Field(default="", max_length=100)
+    answer: str = Field(default="", max_length=15000)
+
+
 class Payload(Strict):
+    library: LibraryMetadata | None = None
     word_sources: list[str] = Field(default_factory=list, max_length=30)
     competition_key: Literal["local-math-tools", "local-inclusive-math-tools", "local-super-pi"] | None = None
     lesson_audience: Literal["students", "teachers"] | None = None
