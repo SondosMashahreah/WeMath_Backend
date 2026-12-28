@@ -96,6 +96,8 @@ def validate_publish(db, row):
         from app.games.schemas import Game
         try: data['game'] = Game.model_validate(data['game']).model_dump()
         except ValueError as error: raise HTTPException(422, str(error)) from None
+    if not data.get("summary") and row.module not in RESOURCE_LABELS:
+        data["summary"] = " ".join((data.get("body") or row.title).split())[:500]
     if data.get("questions"):
         try:
             data["questions"] = AssessmentContent.model_validate({"questions": data["questions"], "instructions": ""}).model_dump()["questions"]
@@ -119,9 +121,12 @@ def validate_publish(db, row):
             if not data.get('questions'):
                 raise HTTPException(422, 'أضف أسئلة للاختبار')
         elif not data.get("body") or not data.get("summary"):
-            raise HTTPException(422, "أكمل الوصف المختصر والتفاصيل قبل النشر")
+            raise HTTPException(422, "أضيفي التفاصيل قبل النشر")
         if row.module in ("competitions", "workshops") and not data.get("event_date"):
             raise HTTPException(422, "موعد الورشة أو المسابقة مطلوب للنشر")
+    if row.module == "worksheet":
+        for question in data.get("questions", []):
+            question.pop("points", None)
     row.payload = data
     return family_meta
 

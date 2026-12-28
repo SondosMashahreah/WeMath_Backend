@@ -245,7 +245,7 @@ def parse_docx(data):
                  for q in parse_group(title,items,warnings)]
     if not structured and not numbered:
         warnings.add('لم يظهر ترقيم واضح. راجعي فصل الأسئلة واستبعدي العناوين الزائدة.')
-    if not questions or len(questions)>200 or sum(len(q['prompt']) for q in questions)>150000:
+    if not questions or sum(len(q['prompt']) for q in questions)>150000:
         raise ValueError
     return dict(title=next((s for s in intro if re.search('اختبار|امتحان|ورقة عمل|exam',s,re.I)), '')[:180],
                 instructions='\n'.join(s for s in intro if 'تعليمات' in s)[:30000],

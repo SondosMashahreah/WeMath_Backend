@@ -92,6 +92,7 @@ class MathTemplate(Strict):
     answer: str = Field(min_length=1, max_length=200)
     distractors: list[str] = Field(default_factory=lambda: ['answer+1', 'answer-1', 'answer+2'], max_length=5)
     explanation: str = Field(default='', max_length=2000)
+    drawing: str = Field(default='', max_length=240050, pattern=r'^$|^data:image/(png|jpeg);base64,[A-Za-z0-9+/]+=*$')
     image_url: str = Field(default='', max_length=2000)
     image_alt: str = Field(default='', max_length=300)
     points: int = Field(default=1, ge=1, le=100)
@@ -131,7 +132,7 @@ class MathTemplate(Strict):
 class GenerateRequest(Strict):
     workspace_id: int
     template: MathTemplate
-    count: int = Field(default=5, ge=1, le=30)
+    count: int = Field(default=5, ge=1)
     seed: int = Field(default=1, ge=0, le=2147483647)
 
 
@@ -146,6 +147,8 @@ def render(source, values):
 
 def generate(data):
     t = data.template
+    if data.count * len(t.drawing) > 12000000:
+        raise ValueError('حجم الصور كبير. ولّدي الأسئلة على دفعات أصغر.')
     rng = random.Random(data.seed)
     answer = parse(t.answer)
     constraints = [parse(c) for c in t.constraints]
@@ -169,7 +172,7 @@ def generate(data):
                 correct = options.index(display(result))
             question = Question(type=t.type, prompt=prompt, options=options, correct=correct,
                                 explanation=render(t.explanation, values), image_url=t.image_url,
-                                image_alt=t.image_alt, points=t.points)
+                                drawing=t.drawing, image_alt=t.image_alt, points=t.points)
         except (ZeroDivisionError, ValueError, OverflowError):
             continue
         seen.add(prompt)

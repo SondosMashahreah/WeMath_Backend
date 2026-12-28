@@ -59,7 +59,7 @@ class Save(Strict):
         def walk(v,depth=0):
             if depth>8: raise ValueError('نقطة الحفظ متداخلة أكثر من المسموح')
             if isinstance(v,dict):
-                if len(v)>100 or any(len(k)>150 or k in ('__proto__','constructor','prototype') for k in v): raise ValueError('حقول حفظ غير صالحة')
+                if (len(v)>100 and v is not value.get('answers')) or any(len(k)>150 or k in ('__proto__','constructor','prototype') for k in v): raise ValueError('حقول حفظ غير صالحة')
                 for child in v.values():walk(child,depth+1)
             elif isinstance(v,list):
                 if len(v)>1000:raise ValueError('قائمة الحفظ طويلة')
@@ -129,7 +129,7 @@ def save(attempt_id:str,data:Save,user=Depends(student),db=Depends(get_db)):
     if data.complete:
         row.status='completed';row.completed_at=now
         questions=item.get('questions') or []
-        if questions:
+        if questions and row.activity != "worksheet":
             answers=data.checkpoint.get('answers',{})
             if not isinstance(answers,dict):raise HTTPException(422,'إجابات غير صالحة')
             graded=[(i,q) for i,q in enumerate(questions) if q.get('type','mcq') in ('true_false','mcq')]

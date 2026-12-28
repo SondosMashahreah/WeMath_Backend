@@ -134,7 +134,7 @@ class Payload(Strict):
     registration_start: date | None = None
     registration_end: date | None = None
     attachments: list[str] = Field(default_factory=list, max_length=30)
-    questions: list[DraftQuestion] = Field(default_factory=list, max_length=30)
+    questions: list[DraftQuestion] = Field(default_factory=list)
     results: str = Field(default="", max_length=2000)
     examples: list[str] = Field(default_factory=list, max_length=30)
 

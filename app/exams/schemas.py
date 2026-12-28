@@ -80,4 +80,4 @@ class Question(DraftQuestion):
 
 class Exam(Strict):
     instructions: str = Field(default='', max_length=30000)
-    questions: list[Question] = Field(min_length=1, max_length=30)
+    questions: list[Question] = Field(min_length=1)
