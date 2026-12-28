@@ -47,6 +47,41 @@ def read_text(n, warnings):
     if name in ('drawing','del','instrText','pPr','rPr'):
         return ''
     parts = {tag(c): c for c in n}
+    # Preserve the logical order from Office Math. The renderer handles RTL layout.
+    def content(key):
+        return read_text(parts[key], warnings) if key in parts else ''
+
+    def setting(group, key, default=''):
+        prop = parts.get(group)
+        if prop is not None:
+            for child in prop:
+                if tag(child) == key:
+                    return next((v for k, v in child.attrib.items() if k.split('}')[-1] == 'val'), default)
+        return default
+
+    if name == 'nary':
+        symbol = setting('naryPr', 'chr', '∫')
+        operators = {'∫': r'\int', '∬': r'\iint', '∭': r'\iiint', '∮': r'\oint',
+                     '∑': r'\sum', '∏': r'\prod', '⋃': r'\bigcup', '⋂': r'\bigcap'}
+        op = operators.get(symbol, symbol)
+        for key, marker in [('sub', '_'), ('sup', '^')]:
+            limit = content(key)
+            if limit and setting('naryPr', key+'Hide') not in ('1', 'true', 'on'):
+                op += marker+'{'+limit+'}'
+        return op+' '+content('e')
+    if name == 'm':
+        rows = [' & '.join(read_text(cell, warnings) for cell in row if tag(cell) == 'e')
+                for row in n if tag(row) == 'mr']
+        return r'\begin{matrix}'+r' \\ '.join(rows)+r'\end{matrix}'
+    if name == 'd':
+        delimiters = {'(': '(', ')': ')', '[': '[', ']': ']', '{': r'\{', '}': r'\}',
+                      '|': '|', '‖': r'\Vert', '': '.', '⟨': r'\langle', '⟩': r'\rangle'}
+        left = delimiters.get(setting('dPr', 'begChr', '('), '(')
+        right = delimiters.get(setting('dPr', 'endChr', ')'), ')')
+        body = r' \middle| '.join(read_text(c, warnings) for c in n if tag(c) == 'e')
+        return r'\left'+left+' '+body+r' \right'+right+' '
+    if name == 'sSubSup':
+        return '{'+content('e')+'}_{'+content('sub')+'}^{'+content('sup')+'}'
     if name in ('f','sSup','sSub','rad'):
         def arg(k):
             return '{' + (read_text(parts[k], warnings) if k in parts else '') + '}'
