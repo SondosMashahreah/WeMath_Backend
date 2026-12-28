@@ -16,13 +16,6 @@ class ProgressRequest(BaseModel):
     activity: Literal["opened", "book", "learn", "video", "practice", "game", "completed", "quiz", "worksheet", "film", "activity", "story_video"]
 
 
-@router.get("/library")
-def library(book: str, unit: str = "", lesson: str = "",
-            student: User = Depends(student_user), db: Session = Depends(get_db)):
-    from app.cms.student_library import listing
-    return listing(db, student.id, book, unit, lesson)
-
-
 @router.get("/progress")
 def progress(student: User = Depends(student_user), db: Session = Depends(get_db)):
     return progress_summary(db, student.id)

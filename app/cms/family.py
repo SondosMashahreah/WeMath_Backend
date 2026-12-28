@@ -5,7 +5,7 @@ from app.models.learning import ParentChild, StudentProfile, AssessmentResult
 from app.models.curriculum import CurriculumBook, CurriculumLesson, CurriculumUnit
 from app.platform.models import PlatformEntry as Entry
 from .catalog import PARENT_MODULES, MODULES, LEVELS
-from .student_library import check_path, require
+from .curriculum_scope import check_path, require
 
 
 def snapshot(db, module, data):

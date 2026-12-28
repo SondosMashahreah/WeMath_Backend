@@ -38,7 +38,7 @@ def overview(days: int = Query(30, ge=1, le=365), db=Depends(get_db)):
                 completed=count(ActivityAttempt, ActivityAttempt.completed_at >= start),
                 roles=dict(db.execute(select(Role.name, func.count(UserRole.id)).outerjoin(
                     UserRole, UserRole.role_id == Role.id).group_by(Role.name)).all()),
-                content=dict(db.execute(select(Content.status, func.count()).group_by(Content.status)).all()),
+                content=dict(db.execute(select(Content.status, func.count()).where(Content.module != "student_library").group_by(Content.status)).all()),
                 media_bytes=db.scalar(select(func.coalesce(func.sum(MediaAsset.size), 0))),
                 storage=settings.CMS_STORAGE,
                 series=[dict(day=d, registrations=signups.get(d, 0), actions=changes.get(d, 0)) for d in dates])

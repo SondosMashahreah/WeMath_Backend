@@ -23,7 +23,7 @@ router = APIRouter(tags=['Content media'])
 router.include_router(r2_video.router)
 MEDIA_MODULES = set(MODULES)
 MAX_VIDEO = 64 * 1024 * 1024
-HTML_MODULES = {"parent_games", "student_library", "game", "activity", "story_video"}
+HTML_MODULES = {"parent_games", "game", "activity", "story_video"}
 MAX_HTML = 10 * 1024 * 1024
 MAX_IMAGE = 8 * 1024 * 1024
 
@@ -126,23 +126,21 @@ async def upload(request: Request, workspace_id: int, module: str, filename: str
     service.workspace_access(db, user, workspace_id, module)
     if module not in MEDIA_MODULES: raise HTTPException(422, 'القسم لا يدعم رفع الوسائط')
     audio = filename.lower().endswith('.mp3')
-    if audio and module != 'student_library':
-        raise HTTPException(422, 'الصوت متاح في مكتبة الطالب فقط')
+    if audio:
+        raise HTTPException(422, 'ملف الصوت غير مدعوم')
     html = filename.lower().endswith(('.html', '.htm'))
     if html and module not in HTML_MODULES:
         raise HTTPException(422, 'هذا القسم لا يدعم ملفات HTML')
     content = bytearray()
     async for chunk in request.stream():
-        if audio and len(content) + len(chunk) > 25*1024*1024:
-            raise HTTPException(413, 'حد الصوت 25 ميغابايت')
         if html and len(content) + len(chunk) > MAX_HTML:
             raise HTTPException(413, 'حد ملف HTML هو 10 ميغابايت')
         if len(content) + len(chunk) > MAX_VIDEO: raise HTTPException(413, 'الحد الأقصى للفيديو 64 ميغابايت والصورة 8 ميغابايت')
         content.extend(chunk)
     kind, mime = identify(content, filename)
-    if (module == 'student_library' or module in TEACHER_LIBRARY) and kind == 'video':
+    if module in TEACHER_LIBRARY and kind == 'video':
         raise HTTPException(422, 'ارفعي الفيديو في قسم الفيديو')
-    if kind == 'document' and not ((module == 'student_library' or module in TEACHER_LIBRARY) and mime == 'application/pdf') and len(content) > 25*1024*1024: raise HTTPException(413, 'حد المستند 25 ميغابايت')
+    if kind == 'document' and not (module in TEACHER_LIBRARY and mime == 'application/pdf') and len(content) > 25*1024*1024: raise HTTPException(413, 'حد المستند 25 ميغابايت')
     if module == 'film' and kind != 'video': raise HTTPException(422, 'اختر ملف فيديو')
     if module == 'worksheet' and kind == 'video': raise HTTPException(422, 'اختر صورة أو مستندًا')
     if kind == 'image' and len(content) > MAX_IMAGE: raise HTTPException(413, 'الحد الأقصى للصورة 8 ميغابايت')
@@ -196,18 +194,8 @@ def media_response(asset, request):
 @router.get('/api/cms/media/{asset_id}')
 def private_media(asset_id: str, request: Request, user=Depends(staff), db=Depends(get_db)):
     asset = db.get(MediaAsset, asset_id)
-    if not asset: raise HTTPException(404, 'الملف غير موجود')
+    if not asset or asset.module in ('student_library','member_work','community'): raise HTTPException(404, 'الملف غير موجود')
     service.workspace_access(db, user, asset.workspace_id, asset.module)
-    return media_response(asset, request)
-
-
-@router.get('/api/learning/library/media/{asset_id}')
-def library_file(asset_id: str, request: Request, user=Depends(require_roles('student')), db=Depends(get_db)):
-    from .student_library import authorize_file
-    authorize_file(db, user.id, asset_id)
-    asset = db.get(MediaAsset, asset_id)
-    if not asset or asset.module != 'student_library':
-        raise HTTPException(404, 'الملف غير موجود')
     return media_response(asset, request)
 
 
@@ -220,7 +208,7 @@ def public_media(asset_id: str, request: Request, db=Depends(get_db)):
             PublishedMedia.asset_id == asset_id, ~PublishedMedia.content_id.in_(teacher_ids)).limit(1)):
         raise HTTPException(404, 'الملف غير منشور')
     asset = db.get(MediaAsset, asset_id)
-    if not asset: raise HTTPException(404, 'الملف غير موجود')
+    if not asset or asset.module in ('student_library','member_work','community'): raise HTTPException(404, 'الملف غير موجود')
     return media_response(asset, request)
 
 

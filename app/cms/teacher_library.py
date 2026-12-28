@@ -4,7 +4,7 @@ from app.models.curriculum import CurriculumBook
 from app.platform.models import PlatformEntry
 from .catalog import TEACHER_LIBRARY
 from .models import PublishedMedia
-from .student_library import check_path, require
+from .curriculum_scope import check_path, require
 
 
 def validate_teacher(db, module, data):
