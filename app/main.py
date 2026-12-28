@@ -30,7 +30,9 @@ from app.db.database import engine
 from app.ai.api import router as ai_router
 
 
+from app.cms.lifecycle import lifespan
 app = FastAPI(
+    lifespan=lifespan,
     title=settings.APP_NAME,
     version="1.0.0",
 )

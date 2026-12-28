@@ -203,6 +203,8 @@ def list_content(area: str = '', category: str = '', competition_key: str = '', 
         filters.append(Content.module == module)
     if status:
         filters.append(Content.status == status)
+    else:
+        filters.append(Content.status != 'archived')
     if q:
         filters.append(Content.title.icontains(q, autoescape=True))
     total = db.scalar(select(func.count()).select_from(Content).where(*filters))
@@ -222,6 +224,8 @@ def new_content(db, user, data):
                   payload=data.payload.model_dump(mode="json"), author_id=user.id, status="draft", version=1)
     db.add(row)
     db.flush()
+    from .lifecycle import capture
+    capture(db,row,user,"create")
     service.audit(db, user, "content.create", row.id)
     return row
 
@@ -265,9 +269,12 @@ def edit_content(content_id: int, data: ContentWrite, user=Depends(staff), db: S
     workspace = db.get(Workspace, row.workspace_id)
     data.payload.lesson_audience = service.lesson_audience(
         workspace, row.module, data.payload.lesson_audience or row.payload.get("lesson_audience"))
+    from .lifecycle import capture
+    capture(db,row)
     row.title, row.payload = data.title, data.payload.model_dump(mode="json")
     # Published snapshot remains live until explicitly republished or withdrawn.
     row.status, row.version = "draft", row.version + 1
+    capture(db,row,user,"edit")
     service.audit(db, user, "content.edit", row.id)
     db.commit()
     return service.serialize(row)
@@ -277,6 +284,10 @@ def edit_content(content_id: int, data: ContentWrite, user=Depends(staff), db: S
 def transition(content_id: int, data: Transition, user=Depends(staff), db: Session = Depends(get_db)):
     row = service.content_access(db, user, content_id, lock=True)
     service.check_version(row, data.version)
+    from .lifecycle import capture
+    capture(db,row)
+    if row.status == 'archived' and data.status != 'draft':
+        raise HTTPException(409,'استعيدي المادة كمسودة أولًا')
     if data.status in {"published", "archived"}:
         service.workspace_access(db, user, row.workspace_id, row.module, publish=True)
     if data.status == "published":
@@ -284,6 +295,7 @@ def transition(content_id: int, data: Transition, user=Depends(staff), db: Sessi
     elif data.status == "archived":
         service.unpublish(db, row)
     row.status, row.version = data.status, row.version + 1
+    capture(db,row,user,data.status)
     service.audit(db, user, f"content.{data.status}", row.id)
     db.commit()
     return service.serialize(row)

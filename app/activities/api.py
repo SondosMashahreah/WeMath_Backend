@@ -3,7 +3,7 @@ from app.activities.lesson_map import percent
 import hashlib
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -99,8 +99,23 @@ def resource(db,user_id,lesson_id,activity,key):
     return item,digest(item)
 
 
+def deadline(row,item):
+    minutes=(item.get('rules') or {}).get('minutes')
+    if minutes and item.get('questions'):
+        start=row.started_at
+        return (start if start.tzinfo else start.replace(tzinfo=timezone.utc))+timedelta(minutes=minutes)
+
+
+@router.get('/history')
+def history(offset:int=Query(0,ge=0),user=Depends(student),db=Depends(get_db)):
+    rows=db.scalars(select(ActivityAttempt).where(ActivityAttempt.student_id==user.id)
+        .order_by(ActivityAttempt.started_at.desc(),ActivityAttempt.id.desc()).offset(offset).limit(31)).all()
+    return dict(items=[{k:getattr(r,k) for k in ('id','title','status','started_at','result','activity')}
+                       for r in rows[:30]],more=len(rows)>30)
+
+
 def payload(row, item=None):
-    progress = {'percent': percent(row, item)} if item is not None else {}
+    progress = {'percent': percent(row, item), 'deadline':deadline(row,item),'server_now':datetime.now(timezone.utc)} if item is not None else {}
     return progress | {'last_write_key':row.last_write_key} | {key:getattr(row,key) for key in ('id','lesson_id','activity','resource_key','content_revision','title','status','version','checkpoint','active_seconds','hints_used','interactions','result','started_at','updated_at','completed_at')}
 
 
@@ -119,7 +134,21 @@ def start(data:Start,user=Depends(student),db=Depends(get_db)):
         return payload(duplicate, item)
     latest=db.scalar(select(ActivityAttempt).where(ActivityAttempt.student_id==user.id,ActivityAttempt.lesson_id==data.lesson_id,ActivityAttempt.activity==data.activity,ActivityAttempt.resource_key==data.resource_key).order_by(ActivityAttempt.started_at.desc(),ActivityAttempt.id.desc()).limit(1))
     if latest and latest.content_revision==revision and not data.restart:return payload(latest, item)
+    limit=(item.get('rules') or {}).get('attempts')
+    if limit:
+        if latest and latest.content_revision==revision and latest.status!='completed':
+            return payload(latest,item)
+        from sqlalchemy import func
+        used=db.scalar(select(func.count()).select_from(ActivityAttempt).where(
+            ActivityAttempt.student_id==user.id, ActivityAttempt.lesson_id==data.lesson_id,
+            ActivityAttempt.activity==data.activity,ActivityAttempt.resource_key==data.resource_key,
+            ActivityAttempt.content_revision==revision))
+        if used>=limit:
+            raise HTTPException(409,'استنفدت عدد المحاولات المسموح به')
     row=ActivityAttempt(id=str(uuid.uuid4()),student_id=user.id,lesson_id=data.lesson_id,activity=data.activity,resource_key=data.resource_key,content_revision=revision,request_key=data.request_key,title=item.get('title','نشاط'),checkpoint={},started_at=datetime.now(timezone.utc),updated_at=datetime.now(timezone.utc))
+    if deadline(row,item):
+        from app.cms.lifecycle import TimedAttempt
+        db.add(TimedAttempt(attempt=row.id,due=deadline(row,item)))
     db.add(row);db.commit();return payload(row, item) | {'content_changed':bool(latest and latest.content_revision!=revision)}
 
 
@@ -134,9 +163,17 @@ def save(attempt_id:str,data:Save,user=Depends(student),db=Depends(get_db)):
     if row.last_write_key==data.request_key:
         if row.last_write_hash!=write_hash:raise HTTPException(409,'محتوى الطلب المكرر مختلف')
         return payload(row, item)
+    if row.status=='completed' and deadline(row,item) and datetime.now(timezone.utc)>=deadline(row,item):
+        return payload(row,item)
     if row.version!=data.version:raise HTTPException(409,'عُدّلت المحاولة من نافذة أخرى؛ أعد تحميل النسخة المحفوظة')
     if row.status=='completed':raise HTTPException(409,'المحاولة مكتملة؛ ابدأ محاولة جديدة')
     now=datetime.now(timezone.utc);previous=row.updated_at.replace(tzinfo=timezone.utc) if row.updated_at.tzinfo is None else row.updated_at
+    end=deadline(row,item)
+    expired=bool(end and now>=end and item.get('questions'))
+    if expired:
+        data.checkpoint=row.checkpoint
+        data.complete=True
+        now=end
     # Count only bounded elapsed increments, never trusting arbitrary client durations.
     delta=max(0,data.active_seconds-row.active_seconds)
     row.active_seconds+=min(delta,max(0,int((now-previous).total_seconds())+2),60)
@@ -146,8 +183,8 @@ def save(attempt_id:str,data:Save,user=Depends(student),db=Depends(get_db)):
     if data.complete:
         questions=item.get('questions') or []
         if questions:
-            answers=data.checkpoint.get('answers')
-            if not isinstance(answers,dict) or any(not answered(q,i,answers) for i,q in enumerate(questions)):
+            answers=data.checkpoint.get('answers',{})
+            if not isinstance(answers,dict) or not expired and any(not answered(q,i,answers) for i,q in enumerate(questions)):
                 raise HTTPException(422,'أكملي الإجابات قبل التصحيح')
         elif item.get('game'):
             if data.checkpoint.get('workspace.ready') is not True:

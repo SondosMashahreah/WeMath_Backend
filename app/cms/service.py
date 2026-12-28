@@ -159,6 +159,8 @@ def publish(db, row):
         resource.resource_type = ("teacher_" if audience == "teachers" else "") + row.module
         resource.payload = {"content_id": row.id, "title": row.title, "text": data["body"], "url": data["source_url"] or None,
                             "learning_goal": data.get("learning_goal", ""), "hints": data.get("hints", []), "completion_message": data.get("completion_message", ""), "attachments": data["attachments"], "questions": data["questions"], "media": data.get("media", []), "game": data.get("game")}
+        if row.module in ('quiz','worksheet') and data.get('rules'):
+            resource.payload = {**resource.payload, 'rules': data['rules']}
         if row.module == 'plan' and data.get('preparation'):
             resource.payload = {**resource.payload, 'preparation': data['preparation']}
     else:

@@ -97,7 +97,15 @@ class LibraryMetadata(Strict):
     answer: str = Field(default="", max_length=15000)
 
 
+class ExamRules(Strict):
+    minutes: int | None = Field(None,ge=1,le=1440)
+    attempts: int | None = Field(None,ge=1)
+    shuffle_questions: bool = False
+    shuffle_options: bool = False
+
+
 class Payload(Strict):
+    rules: ExamRules | None = None
     preparation: Notebook | None = None
     family_grade: int | None = Field(default=None, ge=1, le=12)
     week: list[str] = Field(default_factory=list, max_length=7)

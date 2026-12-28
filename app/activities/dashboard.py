@@ -98,10 +98,13 @@ def learning_dashboard(db, student_id, *, family_view=None):
         seconds+=row.active_seconds;attempt_count+=1
     progress={p.lesson_id:p for p in db.scalars(select(LessonProgress).where(LessonProgress.student_id==student_id,LessonProgress.lesson_id.in_(context)))} if context else {}
     cards=[];achievements=[];counts=defaultdict(lambda:{'published':0,'completed':0});topics={}
+    per_lesson=defaultdict(lambda:dict(published=0,completed=0))
     for key,item in published.items():
         lesson_id,kind,resource_key=key;l,u,b=context[lesson_id];row=latest.get(key)
         changed=bool(row and row.content_revision!=digest(item))
         status='updated' if changed else row.status if row else 'new'
+        per_lesson[l.id]['published']+=1
+        per_lesson[l.id]['completed']+=int(key in achieved)
         counts[u.id]['published']+=1
         if key in achieved:counts[u.id]['completed']+=1
         metadata=item.get('game') or item
@@ -124,7 +127,7 @@ def learning_dashboard(db, student_id, *, family_view=None):
     units={}
     for l,u,b in lessons:
         unit=units.setdefault(u.id,{'id':u.id,'title':u.title,'book_id':b.id,'book_title':b.title,'period_label':b.period_label,'items':[],'lessons':0,'lessons_completed':0,**counts[u.id]})
-        unit['items'].append({'id':l.id,'title':l.title,'status':'completed' if l.id in finished else 'started' if l.id in progress else 'new'})
+        unit['items'].append({**per_lesson[l.id],'id':l.id,'title':l.title,'status':'completed' if l.id in finished else 'started' if l.id in progress else 'new'})
         unit['lessons']+=1
         unit['lessons_completed']+=l.id in finished
     if family_view:
