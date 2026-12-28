@@ -44,6 +44,23 @@ class Start(Strict):
     restart: bool = False
 
 
+def answered(question,index,answers):
+    value=answers.get(str(index))
+    def text(v):
+        return isinstance(v,str) and bool(v.strip())
+    if question.get('options'):
+        return (type(value) is int and 0<=value<len(question['options']) and
+                (not question.get('correction') or value!=1 or text(answers.get('fix'+str(index)))))
+    if question.get('type')=='line':
+        return isinstance(value,list) and bool(value) and all(type(n) is int and
+            question.get('line_start',-6)<=n<=question.get('line_end',6) for n in value)
+    if question.get('type')=='table':
+        value={} if value is None else value
+        return isinstance(value,dict) and all(cell or text(value.get(f'{i}-{j}'))
+            for i,row in enumerate(question['grid']) for j,cell in enumerate(row))
+    return text(value)
+
+
 class Save(Strict):
     version: int = Field(ge=1)
     request_key: str = Field(pattern=UUID_PATTERN)
@@ -68,7 +85,7 @@ class Save(Strict):
         walk(value)
         try: encoded=json.dumps(value,allow_nan=False)
         except ValueError:raise ValueError('قيم حفظ غير صالحة') from None
-        if len(encoded.encode())>64000:raise ValueError('نقطة الحفظ تتجاوز الحجم المسموح')
+        if len(encoded.encode())>4*1024*1024:raise ValueError('تجاوز حجم الإجابات ٤ ميغابايت')
         return value
 
 
@@ -84,7 +101,7 @@ def resource(db,user_id,lesson_id,activity,key):
 
 def payload(row, item=None):
     progress = {'percent': percent(row, item)} if item is not None else {}
-    return progress | {key:getattr(row,key) for key in ('id','lesson_id','activity','resource_key','content_revision','title','status','version','checkpoint','active_seconds','hints_used','interactions','result','started_at','updated_at','completed_at')}
+    return progress | {'last_write_key':row.last_write_key} | {key:getattr(row,key) for key in ('id','lesson_id','activity','resource_key','content_revision','title','status','version','checkpoint','active_seconds','hints_used','interactions','result','started_at','updated_at','completed_at')}
 
 
 def lock_student(db,user):
@@ -127,18 +144,37 @@ def save(attempt_id:str,data:Save,user=Depends(student),db=Depends(get_db)):
     row.interactions=max(row.interactions,data.interactions)
     row.checkpoint=data.checkpoint
     if data.complete:
-        row.status='completed';row.completed_at=now
         questions=item.get('questions') or []
+        if questions:
+            answers=data.checkpoint.get('answers')
+            if not isinstance(answers,dict) or any(not answered(q,i,answers) for i,q in enumerate(questions)):
+                raise HTTPException(422,'أكملي الإجابات قبل التصحيح')
+        elif item.get('game'):
+            if data.checkpoint.get('workspace.ready') is not True:
+                raise HTTPException(422,'لم تنتهِ اللعبة بعد')
+        else:
+            videos=[m['asset_id'] for m in item.get('media',[]) if m['kind']=='video']
+            if item.get('url') and row.activity in ('film','story_video'):
+                videos.append('source')
+            if videos and not all(data.checkpoint.get('ended.'+key) is True for key in videos):
+                raise HTTPException(422,'لم تنتهِ مشاهدة الفيديو بعد')
+            if not videos and (not row.interactions or row.active_seconds<5):
+                raise HTTPException(422,'تابع قراءة النشاط والتفاعل معه قبل إكماله')
+        row.status='completed';row.completed_at=now
         if questions and row.activity != "worksheet":
-            answers=data.checkpoint.get('answers',{})
-            if not isinstance(answers,dict):raise HTTPException(422,'إجابات غير صالحة')
             graded=[(i,q) for i,q in enumerate(questions) if q.get('type','mcq') in ('true_false','mcq')]
             score=sum(q.get('points',1) for i,q in graded if type(answers.get(str(i))) is int and answers[str(i)]==q['correct'])
             row.result={'score':score,'max_score':sum(q.get('points',1) for _,q in graded),'kind':'practice','mastery_assessed':False}
             if not graded:
                 row.result={'kind':'participation','mastery_assessed':False}
         else:row.result={'kind':'participation','mastery_assessed':False}
+        if row.activity=='quiz' and questions:
+            row.result={**row.result, 'ungraded':len(questions)-len(graded)}
     row.updated_at=now;row.version+=1;row.last_write_key=data.request_key;row.last_write_hash=write_hash
+    if data.complete:
+        from app.services.learning_service import record_progress
+        db.flush()
+        record_progress(db,user.id,row.lesson_id,'completed')
     db.commit();return payload(row, item)
 
 

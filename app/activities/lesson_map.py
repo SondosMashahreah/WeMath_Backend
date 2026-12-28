@@ -52,11 +52,16 @@ def lesson_map(db, student_id, lesson):
                               ActivityAttempt.lesson_id == lesson['id']).subquery()
     rows = db.scalars(select(ActivityAttempt).join(attempts, attempts.c.id == ActivityAttempt.id)
                       .where(attempts.c.position == 1).order_by(ActivityAttempt.updated_at.desc()))
+    # A new practice attempt does not erase achievement on the same edition.
+    completed = set(db.execute(select(ActivityAttempt.activity, ActivityAttempt.resource_key,
+        ActivityAttempt.content_revision).where(ActivityAttempt.student_id==student_id,
+        ActivityAttempt.lesson_id==lesson['id'], ActivityAttempt.status=='completed')).all())
     result = []
     for row in rows:
         key = row.activity, row.resource_key
         if key not in revisions or revisions[key][0] != row.content_revision:
             continue
-        result.append(dict(activity=row.activity, resource_key=row.resource_key, status=row.status,
-                           updated_at=row.updated_at, percent=percent(row, revisions[key][1])))
+        done = (*key,row.content_revision) in completed
+        result.append(dict(activity=row.activity, resource_key=row.resource_key, status='completed' if done else row.status,
+                           updated_at=row.updated_at, percent=100 if done else percent(row, revisions[key][1])))
     return result

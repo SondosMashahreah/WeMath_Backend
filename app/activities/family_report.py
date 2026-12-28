@@ -27,8 +27,8 @@ def periods(events, days, today):
     return {"current": window(today), "previous": window(today - timedelta(days=days))}
 
 
-def family_report(context, published, attempts, progress, units, topics, seconds, view):
-    events, seen, practice = [], set(), {}
+def family_report(context, published, attempts, progress, units, topics, seconds, view, finished):
+    events, seen, practice = [], set(), []
     revisions = {}
     for row in reversed(attempts):
         key = (row.lesson_id, row.activity, row.resource_key)
@@ -48,9 +48,9 @@ def family_report(context, published, attempts, progress, units, topics, seconds
         if row.completed_at:
             event = dict(base, at=local_time(row.completed_at), kind="finish")
             result = row.result or {}
-            if result.get("kind") == "practice" and result.get("max_score"):
+            if row.activity not in ("worksheet","quiz") and result.get("max_score"):
                 event.update(score=result["score"], maximum=result["max_score"])
-                practice[key] = event
+                practice.append(event)
             events.append(event)
 
     for lesson_id, record in progress.items():
@@ -58,8 +58,8 @@ def family_report(context, published, attempts, progress, units, topics, seconds
         base = dict(title=lesson.title, lesson=lesson.title, unit=unit.title,
                     lesson_id=lesson.id, unit_id=unit.id, book_id=book.id)
         events.append(dict(base, at=local_time(record.started_at), kind="lesson"))
-        if record.completed_at:
-            events.append(dict(base, at=local_time(record.completed_at), kind="lesson_done"))
+        if lesson_id in finished:
+            events.append(dict(base, at=local_time(finished[lesson_id]), kind="lesson_done"))
         elif record.updated_at > record.started_at and record.last_activity == "opened":
             events.append(dict(base, at=local_time(record.updated_at), kind="visit"))
 
@@ -75,12 +75,12 @@ def family_report(context, published, attempts, progress, units, topics, seconds
     }
     if view == "summary":
         return report
-    review = sorted((e for e in practice.values() if e["score"] < e["maximum"]),
+    review = sorted((e for e in practice if e["score"] < e["maximum"]),
                     key=lambda e: e["at"], reverse=True)
     return {
         **report, "units": units, "goals": topics, "history": events[:20],
         "periods": {str(n): periods(events, n, today) for n in (7, 30)},
-        "review": review[:3],
-        "successful": sorted((e for e in practice.values() if e["score"] == e["maximum"]),
-                             key=lambda e: e["at"], reverse=True)[:3],
+        "review": review,
+        "successful": sorted((e for e in practice if e["score"] == e["maximum"]),
+                             key=lambda e: e["at"], reverse=True),
     }

@@ -40,10 +40,12 @@ def record_progress(db: Session, student_id: int, lesson_id: str, activity: str)
         progress = LessonProgress(student_id=student_id, lesson_id=lesson_id, status="started")
         db.add(progress)
     progress.updated_at, progress.last_activity = now, activity
-    if activity == "completed":
-        progress.status = "completed"
-        if progress.completed_at is None:
-            progress.completed_at = now
+    from app.activities.dashboard import current_completions
+    stamp = current_completions(db, student_id, [lesson_id]).get(lesson_id)
+    progress.status = 'completed' if stamp else 'started'
+    progress.completed_at = stamp
+    if activity == 'completed' and not stamp:
+        progress.last_activity = 'opened'
     db.flush()
     return progress_payload(progress)
 
@@ -55,7 +57,26 @@ def progress_payload(progress):
 
 def results_summary(db: Session, student_id: int):
     rows = db.scalars(select(AssessmentResult).where(AssessmentResult.student_id == student_id).order_by(AssessmentResult.recorded_at.desc(), AssessmentResult.id.desc())).all()
-    return {"results": [{"id": row.id, "assessment_key": row.assessment_key, "title": row.title, "score": row.score, "max_score": row.max_score, "recorded_at": row.recorded_at} for row in rows]}
+    from sqlalchemy import inspect
+    from app.models.activity import ActivityAttempt as Attempt
+    from datetime import timezone
+    def stamp(t):
+        return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+    results = [dict(id=r.id,assessment_key=r.assessment_key,title=r.title,score=r.score,
+                    max_score=r.max_score,recorded_at=stamp(r.recorded_at)) for r in rows]
+    # Read private historical attempts, including ones created before this update.
+    # Select metadata only. Never send answer keys or checkpoints to the parent.
+    if inspect(db.connection()).has_table('activity_attempts'):
+        query = select(Attempt.id,Attempt.title,Attempt.resource_key,Attempt.completed_at,Attempt.result).where(
+            Attempt.student_id==student_id,Attempt.activity=='quiz',Attempt.status=='completed',
+            Attempt.completed_at.is_not(None))
+        for attempt in db.execute(query):
+            result=attempt.result or {}
+            results.append(dict(id='quiz-'+attempt.id,assessment_key='quiz:'+attempt.resource_key,
+                title=attempt.title,score=result.get('score'),max_score=result.get('max_score'),
+                recorded_at=stamp(attempt.completed_at),kind='lesson_quiz',
+                ungraded=result.get('ungraded')))
+    return {'results':sorted(results,key=lambda r:r['recorded_at'],reverse=True)}
 
 
 def progress_summary(db: Session, student_id: int):
@@ -64,7 +85,10 @@ def progress_summary(db: Session, student_id: int):
         .join(CurriculumUnit, CurriculumUnit.id == CurriculumLesson.unit_id)
         .join(CurriculumBook, CurriculumBook.id == CurriculumUnit.book_id)
         .where(LessonProgress.student_id == student_id).order_by(LessonProgress.updated_at.desc())).all()
-    items = [{**progress_payload(p), "lesson_title": lesson.title, "unit_title": unit.title,
+    from app.activities.dashboard import current_completions
+    finished = current_completions(db, student_id, [p.lesson_id for p, *_ in rows])
+    items = [{**progress_payload(p), "status":"completed" if p.lesson_id in finished else "started",
+              "completed_at":finished.get(p.lesson_id), "lesson_title": lesson.title, "unit_title": unit.title,
               "unit_id": unit.id, "book_id": book.id, "book_title": book.title, "grade": book.grade,
               "period_label": book.period_label} for p, lesson, unit, book in rows]
     return {"visited": len(items), "completed": sum(p["status"] == "completed" for p in items),
