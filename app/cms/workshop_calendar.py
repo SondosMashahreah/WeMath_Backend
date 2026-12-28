@@ -36,7 +36,7 @@ def calendar_data(db, params, workspace_id=None):
     model = PlatformEntry if public else Content
     event_date = cast(PlatformEntry.event_date, String) if public else Content.payload['event_date'].as_string()
     category = PlatformEntry.category if public else Content.payload['category'].as_string()
-    filters = ([PlatformEntry.section == section, PlatformEntry.published.is_(True)] if public else
+    filters = ([PlatformEntry.section == section, PlatformEntry.published.is_(True), PlatformEntry.is_demo.is_(False)] if public else
                [Content.module == section, Content.workspace_id == workspace_id]) + [category == params.category]
     if section == 'competitions' and params.category == 'scientific':
         if params.competition_key not in FEATURED_COMPETITIONS:

@@ -16,7 +16,7 @@ def list_entries(db, section, category=None, archived=False, q="", offset=0, lim
         raise PlatformError("القسم غير متاح", 404)
     if category and category not in SECTIONS[section]:
         raise PlatformError("التصنيف غير متاح", 404)
-    filters = [PlatformEntry.section == section, PlatformEntry.published.is_(True)]
+    filters = [PlatformEntry.section == section, PlatformEntry.published.is_(True), PlatformEntry.is_demo.is_(False)]
     if section == "competitions" and not month:
         today = date.today()
         filters.append(or_(PlatformEntry.archived.is_(True), PlatformEntry.event_date < today) if archived else (PlatformEntry.archived.is_(False) & or_(PlatformEntry.event_date.is_(None), PlatformEntry.event_date >= today)))
@@ -42,14 +42,14 @@ def list_entries(db, section, category=None, archived=False, q="", offset=0, lim
 
 def get_entry(db, entry_id):
     row = db.get(PlatformEntry, entry_id)
-    if not row or not row.published or row.section == "teacher_resources" or row.section not in SECTIONS:
+    if not row or row.is_demo or not row.published or row.section == "teacher_resources" or row.section not in SECTIONS:
         raise PlatformError("المحتوى غير متاح", 404)
     return entry_payload(row)
 
 
 def get_teacher_entry(db, entry_id):
     row = db.get(PlatformEntry, entry_id)
-    if not row or not row.published or row.section != "teacher_resources":
+    if not row or row.is_demo or not row.published or row.section != "teacher_resources":
         raise PlatformError("المحتوى غير متاح", 404)
     return entry_payload(row)
 

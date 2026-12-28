@@ -24,7 +24,7 @@ def read_competition_calendar(db: Session, competition_id: str, month: str, mode
     base = [
         PlatformEntry.section == 'competitions',
         PlatformEntry.category == 'scientific',
-        PlatformEntry.published.is_(True),
+        PlatformEntry.published.is_(True), PlatformEntry.is_demo.is_(False),
         PlatformEntry.archived.is_(False),
         PlatformEntry.details['competition_key'].as_string() == competition_id,
     ]

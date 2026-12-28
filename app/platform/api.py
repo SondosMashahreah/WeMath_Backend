@@ -147,7 +147,7 @@ def competition_guides(category: Literal['scientific', 'international'], competi
     from sqlalchemy import select
     from .models import PlatformEntry as Entry
     from .competition_calendar import FEATURED_COMPETITIONS
-    filters = [Entry.section == 'competition_guide', Entry.published.is_(True),
+    filters = [Entry.section == 'competition_guide', Entry.published.is_(True), Entry.is_demo.is_(False),
                Entry.archived.is_(False), Entry.category == category]
     if category == 'scientific':
         if competition_key not in FEATURED_COMPETITIONS:

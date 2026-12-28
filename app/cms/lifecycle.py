@@ -168,6 +168,9 @@ async def worker():
 
 @asynccontextmanager
 async def lifespan(app):
+    if get_db in app.dependency_overrides:
+        yield
+        return
     Revision.__table__.create(engine,checkfirst=True)
     TimedAttempt.__table__.create(engine,checkfirst=True)
     job=asyncio.create_task(worker())

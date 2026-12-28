@@ -3,7 +3,8 @@ from app.activities.api import router as activities_router
 import app.activities.dashboard  # Registers the student dashboard on the activity router.
 from time import perf_counter
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import JSONResponse
 from app.domain.learning import DomainError
 from app.api.insights import router as insights_router
@@ -36,6 +37,15 @@ app = FastAPI(
     title=settings.APP_NAME,
     version="1.0.0",
 )
+
+
+@app.exception_handler(HTTPException)
+async def localized_service_error(request, exc):
+    if request.url.path.startswith("/api/ai/") and exc.status_code >= 500:
+        detail = ("تأخر رد المساعد. حاولي بعد قليل." if exc.status_code == 504
+                  else "تعذّر الحصول على رد من المساعد. حاولي بعد قليل.")
+        return JSONResponse(status_code=exc.status_code, content={"detail": detail}, headers=exc.headers)
+    return await http_exception_handler(request, exc)
 
 
 @app.middleware("http")
@@ -108,19 +118,9 @@ def health_check():
 def database_health_check():
     try:
         with engine.connect() as connection:
-            result = connection.execute(
-                text("SELECT current_database(), current_user, NOW()")
-            ).fetchone()
-
-        return {
-            "success": True,
-            "database": result[0],
-            "user": result[1],
-            "time": result[2],
-        }
-
-    except Exception as exc:
-        return {
-            "success": False,
-            "error": str(exc),
-        }
+            connection.execute(text("SELECT 1"))
+        return {"success": True}
+    except Exception:
+        return JSONResponse(status_code=503, content={
+            "success": False, "detail": "تعذر الاتصال بقاعدة البيانات. حاولي لاحقًا."
+        })
