@@ -8,6 +8,7 @@ from typing import Literal
 from app.core.config import settings
 from app.auth.dependencies import require_roles
 from app.platform.auth import teacher_required
+from app.ai import openai_chat
 from app.ai.roles import AgentRole, agent_prompt
 from app.ai.context import resolve_context, prompt_with_context, segments
 from app.ai.worksheet import worksheet_context
@@ -63,7 +64,13 @@ class AIChatRequest(BaseModel):
     )
 
 
-async def forward_chat(data: AIChatRequest, role: AgentRole, context: dict | None = None):
+async def forward_chat(data: AIChatRequest, role: AgentRole, db: Session, context: dict | None = None):
+    if openai_chat.configured():
+        return await openai_chat.answer(
+            db, prompt_with_context(agent_prompt(role), context or {}),
+            [turn.model_dump() for turn in provider_history(data.history, role)],
+            data.message,
+        )
 
     if not settings.N8N_WEBHOOK_URL:
         raise HTTPException(
@@ -168,9 +175,9 @@ async def forward_chat(data: AIChatRequest, role: AgentRole, context: dict | Non
 
 
 @router.post("/chat")
-async def chat_with_ai(data: AIChatRequest):
+async def chat_with_ai(data: AIChatRequest, db: Session = Depends(get_db)):
     # Visitor requests never use private account or catalog context.
-    return await forward_chat(data, "visitor", resolve_context("visitor", data.context_path))
+    return await forward_chat(data, "visitor", db, resolve_context("visitor", data.context_path))
 
 
 def account_context(data, role, user, db):
@@ -205,7 +212,7 @@ async def student_chat(data: AIChatRequest, user: User = Depends(require_roles("
     private = private_progress_response(db, "student", user, data)
     if private is not None:
         return private
-    return await forward_chat(data, "student", account_context(data, "student", user, db))
+    return await forward_chat(data, "student", db, account_context(data, "student", user, db))
 
 
 @router.post("/parent/chat")
@@ -216,7 +223,7 @@ async def parent_chat(data: AIChatRequest, user: User = Depends(require_roles("p
     private = private_progress_response(db, "parent", user, data)
     if private is not None:
         return private
-    return await forward_chat(data, "parent", account_context(data, "parent", user, db))
+    return await forward_chat(data, "parent", db, account_context(data, "parent", user, db))
 
 
 @router.post("/teacher/chat")
@@ -224,4 +231,4 @@ async def teacher_chat(data: AIChatRequest, user: User = Depends(teacher_require
     navigation = named_navigation_response(db, "teacher", user, data)
     if navigation is not None:
         return navigation
-    return await forward_chat(data, "teacher", account_context(data, "teacher", user, db))
+    return await forward_chat(data, "teacher", db, account_context(data, "teacher", user, db))

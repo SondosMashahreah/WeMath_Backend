@@ -96,6 +96,8 @@ def test_media_recovery(client,tmp_path,monkeypatch):
 
 @pytest.mark.parametrize('mode,code',[('ok',200),('timeout',504),('offline',502),('invalid',502),('error',502)])
 def test_algo(client,monkeypatch,mode,code):
+    from app.ai import openai_chat
+    monkeypatch.setattr(openai_chat,'configured',lambda:False)
     if hasattr(settings,'ALGO_LOCAL_MODEL'):
         if mode!='ok':
             pytest.skip('No webhook in the local provider')
