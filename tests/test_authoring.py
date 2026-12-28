@@ -51,7 +51,7 @@ def test_guide_without_summary(client):
     board = client.post('/api/cms/main-workspace', headers=headers).json()['id']
     body = 'تدريب منزلي على جمع الأعداد'
     response = client.post('/api/cms/content', headers=headers, json=dict(
-        workspace_id=board, title='دليل الأسرة', module='parent_guide',
+        workspace_id=board, title='دليل الأسرة', module='assistant',
         payload=dict(category='general', body=body)))
     assert response.status_code == 201, response.text[:300]
     row = response.json()

@@ -7,7 +7,7 @@ def test_sections(client):
     board = client.post('/api/cms/main-workspace', headers=headers).json()['id']
     me = client.get('/api/cms/me', headers=headers).json()
     assert me['team_modules']['teachers'] == ['plan','worksheet','class_activity','quiz','activity','film','story_video']
-    assert 't_aids' not in me['modules'] and 'parent_home' in me['modules']
+    assert 't_aids' not in me['modules'] and 'parent_home' not in me['modules']
 
     def publish(module, category, title, **values):
         response = client.post('/api/cms/content',headers=headers,json=dict(workspace_id=board,module=module,

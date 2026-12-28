@@ -104,8 +104,10 @@ def own_document(db, teacher_id, document_id, lock=False):
     return row
 
 
-def list_documents(db, teacher_id, kind, archived, offset, limit):
+def list_documents(db, teacher_id, kind, archived, offset, limit, lesson_id=None):
     filters = [TeacherDocument.teacher_id == teacher_id, TeacherDocument.kind == kind, TeacherDocument.archived == archived]
+    if lesson_id:
+        filters.append(TeacherDocument.lesson_id == lesson_id)
     total = db.scalar(select(func.count()).select_from(TeacherDocument).where(*filters))
     rows = db.scalars(select(TeacherDocument).where(*filters).order_by(TeacherDocument.updated_at.desc(), TeacherDocument.id.desc()).offset(offset).limit(limit)).all()
     return {"items": [document_payload(row) for row in rows], "total": total}
@@ -122,9 +124,21 @@ def validate_curriculum(db, data):
             raise PlatformError("الدرس لا يتبع الكتاب المحدد", 422)
 
 
+def reserve_lesson(db, teacher_id, lesson_id):
+    from app.models import User
+    db.scalar(select(User.id).where(User.id == teacher_id).with_for_update())
+    exists = db.scalar(select(TeacherDocument.id).where(
+        TeacherDocument.teacher_id == teacher_id, TeacherDocument.kind == "plan",
+        TeacherDocument.lesson_id == lesson_id, TeacherDocument.archived.is_(False)).limit(1))
+    if exists is not None:
+        raise PlatformError("لهذا الدرس تحضير محفوظ. افتحيه من دفتر التحضير للتعديل.", 409)
+
+
 def save_document(db, teacher_id, data, document_id=None):
     validate_curriculum(db, data)
     if document_id is None:
+        if data.kind == "plan":
+            reserve_lesson(db, teacher_id, data.lesson_id)
         row = TeacherDocument(teacher_id=teacher_id, version=1, archived=False)
         db.add(row)
     else:
@@ -133,6 +147,8 @@ def save_document(db, teacher_id, data, document_id=None):
             raise PlatformError("تم تعديل الملف في جلسة أخرى؛ أعد فتحه قبل الحفظ", 409)
         if row.archived:
             raise PlatformError("استعد الملف من الأرشيف قبل تعديله", 409)
+        if row.kind == "plan" and row.lesson_id != data.lesson_id:
+            raise PlatformError("لا يمكن نقل تحضير محفوظ إلى درس آخر", 422)
         if row.kind != data.kind:
             raise PlatformError("لا يمكن تغيير نوع الملف", 422)
         row.version += 1
@@ -150,6 +166,8 @@ def archive_document(db, teacher_id, document_id, data):
     row = own_document(db, teacher_id, document_id, lock=True)
     if row.version != data.version:
         raise PlatformError("تم تعديل الملف؛ أعد فتح القائمة", 409)
+    if row.kind == "plan" and row.archived and not data.archived:
+        reserve_lesson(db, teacher_id, row.lesson_id)
     row.archived, row.version = data.archived, row.version + 1
     from app.cms.models import Audit
     db.flush()

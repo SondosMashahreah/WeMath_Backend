@@ -22,13 +22,9 @@ FAMILY = {
     "parent_weekly": "خطط المتابعة الأسبوعية",
 }
 PARENT_MODULES = ("parent_quiz", "parent_guide", *FAMILY)
-for key, label in FAMILY.items():
-    MODULES[key] = dict(label=label, resource=False, family=True,
-                        categories=LEVELS if key == "parent_weekly" else {"general": label})
-for key, label, category in [("parent_quiz", "اختبار للأهل", "تقييم ذاتي"),
-                              ("parent_guide", "دليل للأهل", "دعم التعلّم"),
-                              ("assistant", "دليل المساعد الذكي", "إرشادات وأسئلة شائعة")]:
-    MODULES[key] = dict(label=label, resource=False, categories={"general": category})
+# Keep PARENT_MODULES for historical file privacy.
+MODULES["assistant"] = dict(label="دليل المساعد الذكي", resource=False, categories={"general":"إرشادات وأسئلة شائعة"})
+MODULES["competition_guide"] = dict(label="دليل المسابقة", resource=False, categories=SECTIONS["competitions"])
 
 
 def blank_template(module):

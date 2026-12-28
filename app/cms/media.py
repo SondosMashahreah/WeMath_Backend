@@ -138,6 +138,8 @@ async def upload(request: Request, workspace_id: int, module: str, filename: str
         if len(content) + len(chunk) > MAX_VIDEO: raise HTTPException(413, 'الحد الأقصى للفيديو 64 ميغابايت والصورة 8 ميغابايت')
         content.extend(chunk)
     kind, mime = identify(content, filename)
+    if module == 'competition_guide' and mime != 'application/pdf':
+        raise HTTPException(422, 'ارفعي ملف PDF فقط')
     if module == 'initiatives' and kind not in ('image', 'video'):
         raise HTTPException(422, 'أرفقي صورة أو فيديو فقط')
     if module in TEACHER_LIBRARY and kind == 'video':
@@ -224,16 +226,6 @@ def lesson_media(asset_id: str, request: Request, user=Depends(teacher_required)
     allowed = db.scalar(select(PublishedMedia.asset_id).join(
         PublishedResource, PublishedResource.content_id == PublishedMedia.content_id
     ).where(PublishedMedia.asset_id == asset_id, PublishedResource.resource_type.in_(TEACHER_TYPES)).limit(1))
-    asset = db.get(MediaAsset, asset_id) if allowed else None
-    if not asset:
-        raise HTTPException(404, 'الملف غير منشور')
-    return media_response(asset, request)
-
-
-@router.get('/api/parents/material-media/{asset_id}')
-def family_file(asset_id: str, request: Request, user=Depends(require_roles('parent')), db=Depends(get_db)):
-    allowed = db.scalar(select(PublishedMedia.asset_id).join(Content, Content.id == PublishedMedia.content_id)
-                        .where(PublishedMedia.asset_id == asset_id, Content.module.in_(PARENT_MODULES)).limit(1))
     asset = db.get(MediaAsset, asset_id) if allowed else None
     if not asset:
         raise HTTPException(404, 'الملف غير منشور')

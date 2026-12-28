@@ -92,10 +92,10 @@ def library_entry(entry_id: str, user=Depends(auth.teacher_required), db: Sessio
 
 
 @router.get("/teachers/documents")
-def documents(kind: Literal["plan", "assessment"] = "plan", archived: bool = False,
+def documents(lesson_id: str | None = None, kind: Literal["plan", "assessment"] = "plan", archived: bool = False,
               offset: int = Query(default=0, ge=0), limit: int = Query(default=6, ge=1, le=40),
               user=Depends(auth.teacher_required), db: Session = Depends(get_db)):
-    return service.list_documents(db, user.id, kind, archived, offset, limit)
+    return service.list_documents(db, user.id, kind, archived, offset, limit, lesson_id)
 
 
 @router.post("/teachers/documents", status_code=201)
@@ -140,3 +140,19 @@ def teacher_lesson_resources(lesson_id: str, user=Depends(auth.teacher_required)
     for row in rows:
         groups[row.resource_type.removeprefix("teacher_")]["items"].append(row.payload)
     return {"resources": list(groups.values())}
+
+
+@router.get('/competitions/guides')
+def competition_guides(category: Literal['scientific', 'international'], competition_key: str = '', db=Depends(get_db)):
+    from sqlalchemy import select
+    from .models import PlatformEntry as Entry
+    from .competition_calendar import FEATURED_COMPETITIONS
+    filters = [Entry.section == 'competition_guide', Entry.published.is_(True),
+               Entry.archived.is_(False), Entry.category == category]
+    if category == 'scientific':
+        if competition_key not in FEATURED_COMPETITIONS:
+            raise PlatformError('اختاري مسابقة محلية', 422)
+        filters.append(Entry.details['competition_key'].as_string() == competition_key)
+    rows = db.scalars(select(Entry).where(*filters).order_by(Entry.published_at.desc(), Entry.id))
+    return {'items': [dict(id=row.id, title=row.title, body=row.body, media=row.details['media'])
+                      for row in rows if (row.details or {}).get('media')]}

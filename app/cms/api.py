@@ -197,7 +197,7 @@ def list_content(area: str = '', category: str = '', competition_key: str = '', 
             filters.append(Content.module == area)
     if category:
         filters.append(Content.payload['category'].as_string() == category)
-    if competition_key and category == 'scientific' and (area or module) == 'competitions':
+    if competition_key and category == 'scientific' and (area or module) in ('competitions','competition_guide'):
         filters.append(Content.payload['competition_key'].as_string() == competition_key)
     if module:
         filters.append(Content.module == module)
@@ -360,14 +360,6 @@ def material_feed(db, modules, offset):
                            media=(r.details or {}).get('media', []),
                            attachments=(r.details or {}).get('attachments', [])) for r in items],
             'total': db.scalar(select(func.count()).select_from(PlatformEntry).where(*filters))}
-
-
-@router.get('/family-materials')
-def parent_materials(offset: int = Query(0, ge=0), module: str = "", child_id: int | None = None,
-                     level: str = "", q: str = Query("", max_length=100),
-                     user=Depends(require_roles('parent')), db=Depends(get_db)):
-    from .family import feed
-    return feed(db, user.id, module, child_id, level, q, offset)
 
 
 @router.get('/assistant-materials')

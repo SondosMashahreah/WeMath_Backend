@@ -1,3 +1,4 @@
+from app.platform.schemas import Notebook
 from app.games.schemas import DraftGame
 from app.exams.schemas import DraftQuestion
 from typing import Literal
@@ -97,6 +98,7 @@ class LibraryMetadata(Strict):
 
 
 class Payload(Strict):
+    preparation: Notebook | None = None
     family_grade: int | None = Field(default=None, ge=1, le=12)
     week: list[str] = Field(default_factory=list, max_length=7)
 

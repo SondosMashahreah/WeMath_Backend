@@ -81,12 +81,6 @@ def child_results(child_id: int, parent: User = Depends(parent_user), db: Sessio
     return results_summary(db, child_id)
 
 
-@router.get("/children/{child_id}/lessons/{lesson_id}")
-def preview_lesson(child_id: int, lesson_id: str, parent: User = Depends(parent_user), db: Session = Depends(get_db)):
-    family.owned_child(db, parent.id, child_id)
-    return lesson_resources(db, child_id, lesson_id)
-
-
 @router.get("/children/{child_id}/learning", dependencies=[Depends(ready)])
 def learning_report(child_id: int, view: Literal["summary", "detail"] = "detail",
                     parent: User = Depends(parent_user), db: Session = Depends(get_db)):

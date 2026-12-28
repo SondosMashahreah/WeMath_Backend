@@ -98,7 +98,10 @@ def validate_publish(db, row):
         except ValueError as error: raise HTTPException(422, str(error)) from None
     if not data.get("summary") and row.module not in RESOURCE_LABELS:
         data["summary"] = " ".join((data.get("body") or row.title).split())[:500]
-    if row.module == 'competitions':
+    if row.module == 'competition_guide':
+        if not data.get('media') or any(m['kind']!='document' or m.get('extension')!='pdf' for m in data['media']):
+            raise HTTPException(422, 'أرفقي ملف الدليل بصيغة PDF')
+    if row.module in ('competitions','competition_guide'):
         if data.get('category') == 'scientific' and not data.get('competition_key'):
             raise HTTPException(422, "اختاري المسابقة المحلية التي سيظهر الحدث في تقويمها")
         if data.get('category') != 'scientific':
@@ -116,7 +119,7 @@ def validate_publish(db, row):
     if row.module in RESOURCE_LABELS:
         if not data.get("lesson_id") or not db.get(CurriculumLesson, data["lesson_id"]):
             raise HTTPException(422, "اختر درسًا موجودًا قبل النشر")
-        if not data.get("game") and not data.get("questions") and not data.get("media") and not data.get("source_url") and not data.get("body"):
+        if not data.get("game") and not data.get("questions") and not data.get("media") and not data.get("source_url") and not data.get("body") and not (row.module=="plan" and data.get("preparation")):
             raise HTTPException(422, "أضف نص المورد أو رابطه قبل النشر")
     else:
         if data.get("category") not in MODULES[row.module]["categories"]:
@@ -130,7 +133,7 @@ def validate_publish(db, row):
         elif row.module == 'parent_quiz':
             if not data.get('questions'):
                 raise HTTPException(422, 'أضف أسئلة للاختبار')
-        elif not data.get("body") or not data.get("summary"):
+        elif row.module != 'competition_guide' and (not data.get("body") or not data.get("summary")):
             raise HTTPException(422, "أضيفي التفاصيل قبل النشر")
         if row.module in ("competitions", "workshops") and not data.get("event_date"):
             raise HTTPException(422, "موعد الورشة أو المسابقة مطلوب للنشر")
@@ -156,6 +159,8 @@ def publish(db, row):
         resource.resource_type = ("teacher_" if audience == "teachers" else "") + row.module
         resource.payload = {"content_id": row.id, "title": row.title, "text": data["body"], "url": data["source_url"] or None,
                             "learning_goal": data.get("learning_goal", ""), "hints": data.get("hints", []), "completion_message": data.get("completion_message", ""), "attachments": data["attachments"], "questions": data["questions"], "media": data.get("media", []), "game": data.get("game")}
+        if row.module == 'plan' and data.get('preparation'):
+            resource.payload = {**resource.payload, 'preparation': data['preparation']}
     else:
         key = row.source_entry_id or f"cms-{row.id}"
         entry = db.get(PlatformEntry, key)
@@ -171,7 +176,7 @@ def publish(db, row):
         entry.details = {**entry.details, "media": data.get("media", []), "game": data.get("game")}
         if row.module in TEACHER_LIBRARY:
             entry.details = {**entry.details, "library": data["library"]}
-        if row.module == 'competitions' and entry.category == 'scientific':
+        if row.module in ('competitions','competition_guide') and entry.category == 'scientific':
             entry.details = {**entry.details, 'competition_key': data.get('competition_key')}
         if family_meta is not None:
             entry.details = {**entry.details, "family": family_meta}

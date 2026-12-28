@@ -27,6 +27,33 @@ class TeacherRegister(Credentials):
     school: str = Field(default="", max_length=150)
 
 
+class LessonRow(StrictModel):
+    objective: str = Field(default="", max_length=4000)
+    procedures: str = Field(default="", max_length=10000)
+    evaluation: str = Field(default="", max_length=4000)
+    notes: str = Field(default="", max_length=4000)
+
+
+class Notebook(StrictModel):
+    subject: str = Field(default="الرياضيات", max_length=100)
+    start: date | None = None
+    end: date | None = None
+    sessions: int = Field(default=1, ge=1, le=999)
+    rows: list[LessonRow] = Field(min_length=1)
+    principal: str = Field(default="", max_length=4000)
+    supervisor: str = Field(default="", max_length=4000)
+    materials: str = Field(default="", max_length=2000)
+    duration: int = Field(default=45, ge=5, le=180)
+
+    @model_validator(mode="after")
+    def valid_period(self):
+        if self.start and self.end and self.end < self.start:
+            raise ValueError("تاريخ النهاية يسبق البداية")
+        if not any(row.objective or row.procedures for row in self.rows):
+            raise ValueError("أضيفي هدفًا أو إجراءً للدرس")
+        return self
+
+
 class PlanContent(StrictModel):
     objectives: str = Field(min_length=1, max_length=4000)
     steps: str = Field(min_length=1, max_length=10000)
@@ -46,7 +73,8 @@ class DocumentWrite(StrictModel):
 
     @model_validator(mode="after")
     def validate_content(self):
-        self.content = (PlanContent if self.kind == "plan" else AssessmentContent).model_validate(self.content).model_dump()
+        plan = Notebook if "rows" in self.content else PlanContent
+        self.content = (plan if self.kind == "plan" else AssessmentContent).model_validate(self.content).model_dump(mode="json")
         if self.kind == "plan" and (not self.book_id or not self.lesson_id):
             raise ValueError("التحضير يحتاج كتابًا ودرسًا")
         if self.lesson_id and not self.book_id:
