@@ -166,7 +166,7 @@ def edit_workspace(workspace_id: int, data: WorkspaceWrite, user=Depends(admin),
 
 
 @router.get("/content")
-def list_content(area: str = '', team_type: Literal["students", "teachers", "other"] | None = None, workspace_id: int | None = None, module: str | None = None, status: str | None = None,
+def list_content(area: str = '', category: str = '', competition_key: str = '', team_type: Literal["students", "teachers", "other"] | None = None, workspace_id: int | None = None, module: str | None = None, status: str | None = None,
                  q: str = Query("", max_length=100), offset: int = Query(0, ge=0), limit: int = Query(25, ge=1, le=100),
                  user=Depends(staff), db: Session = Depends(get_db)):
     workspaces = service.accessible_workspaces(db, user)
@@ -180,7 +180,7 @@ def list_content(area: str = '', team_type: Literal["students", "teachers", "oth
                ((Content.workspace_id == row.id) & Content.module.in_(effective_modules(row))) for row in workspaces]
     filters = [or_(*allowed) if allowed else Content.id == -1, Content.module.in_(MODULES)]
     if area:
-        from .catalog import PARENT_MODULES, TEACHER_LIBRARY
+        from .catalog import PARENT_MODULES
         if area in ('students', 'teachers'):
             teams = [w.id for w in workspaces if w.team_type == area]
             mains = [w.id for w in workspaces if w.team_type == MAIN]
@@ -188,13 +188,17 @@ def list_content(area: str = '', team_type: Literal["students", "teachers", "oth
                                      'students')
             scope = audience == area
             if area == 'teachers':
-                scope = or_(scope, Content.module.in_(("plan", "class_activity", *TEACHER_LIBRARY)))
+                scope = or_(scope, Content.module.in_(("plan", "class_activity")))
             filters.extend([Content.module.in_(TEAM_MODULES[area]),
                             or_(Content.workspace_id.in_(teams), Content.workspace_id.in_(mains) & scope)])
         elif area == 'parents':
             filters.append(Content.module.in_(PARENT_MODULES))
         else:
             filters.append(Content.module == area)
+    if category:
+        filters.append(Content.payload['category'].as_string() == category)
+    if competition_key and category == 'scientific' and (area or module) == 'competitions':
+        filters.append(Content.payload['competition_key'].as_string() == competition_key)
     if module:
         filters.append(Content.module == module)
     if status:
@@ -297,15 +301,19 @@ def audit_log(q: str = Query('', max_length=100), group: str = Query('', max_len
 
 
 @router.get("/legacy")
-def legacy(section: str = '', q: str = Query("", max_length=100), offset: int = Query(0, ge=0), user=Depends(admin), db: Session = Depends(get_db)):
+def legacy(section: str = '', category: str = '', competition_key: str = '', q: str = Query("", max_length=100), offset: int = Query(0, ge=0), user=Depends(admin), db: Session = Depends(get_db)):
     filters = [PlatformEntry.section.in_(MODULES), ~PlatformEntry.id.like("cms-%"),
                ~PlatformEntry.id.in_(select(Content.source_entry_id).where(Content.source_entry_id.is_not(None)))]
     if section:
         filters.append(PlatformEntry.section == section)
+    if category:
+        filters.append(PlatformEntry.category == category)
+    if competition_key:
+        filters.append(PlatformEntry.details['competition_key'].as_string() == competition_key)
     if q:
         filters.append(PlatformEntry.title.icontains(q, autoescape=True))
     rows = db.scalars(select(PlatformEntry).where(*filters).order_by(PlatformEntry.id).offset(offset).limit(25)).all()
-    return {"items": [{"id": row.id, "title": row.title, "module": row.section, "published": row.published} for row in rows],
+    return {"items": [{"id": row.id, "title": row.title, "module": row.section, "published": row.published, "date": row.event_date} for row in rows],
             "total": db.scalar(select(func.count()).select_from(PlatformEntry).where(*filters))}
 
 

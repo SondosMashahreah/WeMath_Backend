@@ -138,6 +138,8 @@ async def upload(request: Request, workspace_id: int, module: str, filename: str
         if len(content) + len(chunk) > MAX_VIDEO: raise HTTPException(413, 'الحد الأقصى للفيديو 64 ميغابايت والصورة 8 ميغابايت')
         content.extend(chunk)
     kind, mime = identify(content, filename)
+    if module == 'initiatives' and kind not in ('image', 'video'):
+        raise HTTPException(422, 'أرفقي صورة أو فيديو فقط')
     if module in TEACHER_LIBRARY and kind == 'video':
         raise HTTPException(422, 'ارفعي الفيديو في قسم الفيديو')
     if kind == 'document' and not (module in TEACHER_LIBRARY and mime == 'application/pdf') and len(content) > 25*1024*1024: raise HTTPException(413, 'حد المستند 25 ميغابايت')
@@ -262,19 +264,3 @@ def read_teacher_file(asset, start, end):
     if len(data) != end - start + 1:
         raise HTTPException(502, 'الملف غير مكتمل')
     return data
-
-
-@router.get('/api/platform/teachers/materials')
-def teacher_materials(book: str, unit: str = '', lesson: str = '',
-                      user=Depends(teacher_required), db=Depends(get_db)):
-    from .teacher_library import listing
-    return listing(db, book, unit, lesson)
-
-
-@router.get('/api/platform/teachers/materials/media/{asset_id}')
-def teacher_file(asset_id: str, request: Request, user=Depends(teacher_required), db=Depends(get_db)):
-    from .teacher_library import has_file
-    asset = db.get(MediaAsset, asset_id)
-    if not asset or asset.module not in TEACHER_LIBRARY or not has_file(db, asset):
-        raise HTTPException(404, 'الملف غير متاح')
-    return media_response(asset, request)

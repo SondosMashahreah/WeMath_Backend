@@ -10,6 +10,7 @@ from app.platform.domain import SECTIONS
 from .api import staff
 from .models import Content
 from . import service
+from app.platform.competition_calendar import FEATURED_COMPETITIONS
 
 router = APIRouter(tags=['Workshop calendars'])
 
@@ -19,8 +20,8 @@ class CalendarQuery:
                  mode: Literal['month', 'day', 'upcoming', 'past', 'undated'] = 'month',
                  day: date | None = None, q: str = Query('', max_length=100), offset: int = Query(0, ge=0),
                  status: Literal['draft', 'review', 'published', 'archived'] | None = None):
-        if category not in SECTIONS['workshops']:
-            raise HTTPException(404, 'تصنيف الورشات غير موجود')
+        self.section = 'workshops'
+        self.competition_key = None
         if mode == 'day' and (not day or day.isoformat()[:7] != month):
             raise HTTPException(422, 'اختر يومًا من الشهر المعروض')
         self.category, self.month, self.mode, self.day = category, month, mode, day
@@ -28,13 +29,23 @@ class CalendarQuery:
 
 
 def calendar_data(db, params, workspace_id=None):
+    section = params.section
+    if params.category not in SECTIONS[section]:
+        raise HTTPException(404, 'التصنيف غير موجود')
     public = workspace_id is None
     model = PlatformEntry if public else Content
     event_date = cast(PlatformEntry.event_date, String) if public else Content.payload['event_date'].as_string()
     category = PlatformEntry.category if public else Content.payload['category'].as_string()
-    filters = ([PlatformEntry.section == 'workshops', PlatformEntry.published.is_(True)] if public else
-               [Content.module == 'workshops', Content.workspace_id == workspace_id]) + [category == params.category]
-    # Past published workshops stay visible; withdrawn CMS content is never exposed.
+    filters = ([PlatformEntry.section == section, PlatformEntry.published.is_(True)] if public else
+               [Content.module == section, Content.workspace_id == workspace_id]) + [category == params.category]
+    if section == 'competitions' and params.category == 'scientific':
+        if params.competition_key not in FEATURED_COMPETITIONS:
+            raise HTTPException(422, 'اختاري المسابقة المحلية')
+        details = PlatformEntry.details if public else Content.payload
+        filters.append(details['competition_key'].as_string() == params.competition_key)
+    if public:
+        filters.append(PlatformEntry.archived.is_(False))
+    # Published past events remain available. Withdrawn snapshots never appear.
     if not public:
         filters.append(Content.status == params.status if params.status else Content.status != 'archived')
     if params.q.strip(): filters.append(model.title.icontains(params.q.strip(), autoescape=True))
@@ -71,4 +82,20 @@ def public_calendar(params: CalendarQuery = Depends(), db=Depends(get_db)):
 @router.get('/api/cms/workshops/calendar')
 def staff_calendar(workspace_id: int, params: CalendarQuery = Depends(), user=Depends(staff), db=Depends(get_db)):
     service.workspace_access(db, user, workspace_id, 'workshops')
+    return calendar_data(db, params, workspace_id)
+
+
+@router.get('/api/platform/competitions/events')
+def public_events(competition_key: str = '', params: CalendarQuery = Depends(), db=Depends(get_db)):
+    if params.status:
+        raise HTTPException(422, 'حالة المسودة غير متاحة في التقويم العام')
+    params.section, params.competition_key = 'competitions', competition_key
+    return calendar_data(db, params)
+
+
+@router.get('/api/cms/competitions/events')
+def staff_events(workspace_id: int, competition_key: str = '', params: CalendarQuery = Depends(),
+                 user=Depends(staff), db=Depends(get_db)):
+    service.workspace_access(db, user, workspace_id, 'competitions')
+    params.section, params.competition_key = 'competitions', competition_key
     return calendar_data(db, params, workspace_id)

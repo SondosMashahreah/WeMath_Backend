@@ -98,6 +98,16 @@ def validate_publish(db, row):
         except ValueError as error: raise HTTPException(422, str(error)) from None
     if not data.get("summary") and row.module not in RESOURCE_LABELS:
         data["summary"] = " ".join((data.get("body") or row.title).split())[:500]
+    if row.module == 'competitions':
+        if data.get('category') == 'scientific' and not data.get('competition_key'):
+            raise HTTPException(422, "اختاري المسابقة المحلية التي سيظهر الحدث في تقويمها")
+        if data.get('category') != 'scientific':
+            data['competition_key'] = None
+    if row.module == 'initiatives':
+        if any(asset['kind'] not in ('image', 'video') for asset in data.get('media', [])):
+            raise HTTPException(422, "أرفقي صورة أو فيديو فقط")
+        if data.get('questions') or data.get('attachments') or data.get('source_url'):
+            raise HTTPException(422, "المبادرات وقصص النجاح تدعم النص والصور والفيديو فقط")
     if data.get("questions"):
         try:
             data["questions"] = AssessmentContent.model_validate({"questions": data["questions"], "instructions": ""}).model_dump()["questions"]

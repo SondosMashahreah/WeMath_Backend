@@ -3,7 +3,7 @@ from app.platform.domain import SECTIONS
 SHARED = {"worksheet": "ورقة عمل", "class_activity": "نشاط صفي", "quiz": "بنك الاختبارات", "activity": "نشاط",
           "film": "فيديو", "story_video": "قصة"}
 STUDENT_KINDS = tuple(k for k in SHARED if k != "class_activity") + ("game",)
-TEACHER_KINDS = ("plan", *SHARED)
+TEACHER_KINDS = ("plan", "worksheet", "class_activity", "quiz", "activity", "film", "story_video")
 TEACHER_TYPES = tuple("teacher_" + kind for kind in TEACHER_KINDS)
 RESOURCE_LABELS = {"plan": "دفتر التحضير", **SHARED, "game": "لعبة"}
 SECTION_LABELS = {"workshops": "الورشات", "competitions": "المسابقات", "initiatives": "المبادرات وقصص النجاح"}
@@ -47,7 +47,7 @@ def effective_modules(workspace):
         return list(MODULES)
     return [key for key in TEAM_MODULES.get(workspace.team_type, ()) if key in workspace.modules]
 
-# Separate grants, independent of teacher lesson resources and student supplements.
+# Retain the private file classification for historical materials, without authoring grants.
 TEACHER_LIBRARY = {
     "t_plans": ("الخطط الفصلية والسنوية", ("book", "year")),
     "t_guide": ("دليل المعلم", ("book",)),
@@ -60,8 +60,3 @@ TEACHER_LIBRARY = {
     "t_slides": ("العروض التقديمية", ("unit", "lesson")),
     "t_practice": ("التجارب الصفية الناجحة", ("book", "unit", "lesson")),
 }
-_LEVELS = dict(year="خطة سنوية لكل فصول الصف والمسار", book="الفصل الدراسي", unit="الوحدة", lesson="الدرس")
-for key, (label, levels) in TEACHER_LIBRARY.items():
-    MODULES[key] = dict(label=label, resource=False, teacherLibrary=True,
-                        categories={v: _LEVELS[v] for v in levels}, scopes={v: v for v in levels})
-TEAM_MODULES["teachers"] = (*TEACHER_KINDS, *TEACHER_LIBRARY)
