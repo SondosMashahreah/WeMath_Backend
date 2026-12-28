@@ -17,6 +17,7 @@ from app.api.auth import router as auth_router
 from app.cms.api import router as cms_router
 from app.cms.management import router as management_router
 from app.community import router as community_router
+from app.cms.coverage import router as coverage_router
 from app.games.api import router as games_router
 from app.cms.media import router as media_router
 from app.cms.workshop_calendar import router as workshop_calendar_router
@@ -67,6 +68,7 @@ app.include_router(daily_router)
 app.include_router(cms_router)
 app.include_router(management_router)
 app.include_router(community_router)
+app.include_router(coverage_router)
 app.include_router(games_router)
 app.include_router(media_router)
 app.include_router(workshop_calendar_router)
