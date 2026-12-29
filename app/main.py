@@ -10,7 +10,10 @@ from app.api.insights import router as insights_router
 from app.api.studio import router as studio_router
 from app.api.family import router as family_router
 from app.api.learning import router as learning_router
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi import Depends
+from app.auth.limits import request_budget
+from app.auth.recovery import router as recovery_router
+from app.core.http_security import install_security
 from sqlalchemy import text
 
 from app.api.auth import router as auth_router
@@ -35,6 +38,8 @@ from app.cms.lifecycle import router as lifecycle_router
 from app.cms.grading import router as grading_router
 app = FastAPI(
     lifespan=lifespan,
+    dependencies=[Depends(request_budget)],
+    openapi_url=None if settings.production else "/openapi.json",
     title=settings.APP_NAME,
     version="1.0.0",
 )
@@ -59,21 +64,8 @@ async def request_timing(request, call_next):
     return response
 
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "http://localhost:5174",
-        "http://127.0.0.1:5174",
-        settings.FRONTEND_URL,
-    ],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-
+install_security(app)
+app.include_router(recovery_router)
 install_platform(app)
 app.include_router(ai_router)
 app.include_router(daily_router)

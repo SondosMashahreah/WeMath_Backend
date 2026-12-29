@@ -5,6 +5,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.cms.service import audit
 from app.auth.dependencies import get_current_user, require_roles
+from app.auth.limits import login_budget, consume
 from app.auth.jwt import create_access_token
 from app.auth.password import hash_password, verify_password
 from app.db.database import get_db
@@ -35,6 +36,7 @@ def register(data: RegisterRequest, db: Session = Depends(get_db)):
 
 @router.post("/login", response_model=TokenResponse)
 def login(data: LoginRequest, db: Session = Depends(get_db)):
+    login_budget(db, data.username)
     user = authenticate_user(db, data.username, data.password)
     if not user:
         raise HTTPException(401, "اسم المستخدم أو كلمة المرور غير صحيحة، أو الحساب موقوف")
@@ -45,6 +47,8 @@ def login(data: LoginRequest, db: Session = Depends(get_db)):
 
 @router.post("/token", response_model=TokenResponse)
 def swagger_login(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
+    if not 1 <= len(form_data.username) <= 32 or not 1 <= len(form_data.password) <= 128:
+        raise HTTPException(422, "راجعي بيانات الدخول")
     return login(LoginRequest(username=form_data.username, password=form_data.password), db)
 
 
@@ -73,6 +77,11 @@ def complete_legacy_profile(data: StudentDetails, user: User = Depends(require_r
 
 @router.put("/me/password", response_model=TokenResponse)
 def change_password(data: PasswordChangeRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    consume(db, "change", user.id, 8, 300)
+    version = user.token_version
+    db.refresh(user, with_for_update=True)
+    if not user.is_active or user.token_version != version:
+        raise HTTPException(401, "انتهت الجلسة")
     if not verify_password(data.current_password, user.password_hash):
         raise HTTPException(400, "كلمة المرور الحالية غير صحيحة")
     if data.current_password == data.new_password:

@@ -1,3 +1,4 @@
+from .upload_policy import check_name, check_format, office_members_allowed
 from io import BytesIO
 from zipfile import ZipFile, BadZipFile
 from urllib.parse import quote
@@ -84,7 +85,7 @@ def identify(data, filename=''):
                 names = z.namelist()
                 if ('[Content_Types].xml' in names and OFFICE[suffix] in names and
                     len(names) <= 5000 and sum(i.file_size for i in z.infolist()) <= 200*1024*1024 and
-                    not any(i.flag_bits & 1 or i.filename.lower().endswith('vbaproject.bin') for i in z.infolist())):
+                    office_members_allowed(z)):
                     return 'document', 'application/octet-stream'
         except (BadZipFile, ValueError):
             pass
@@ -125,6 +126,7 @@ def validate_media(db, workspace_id, module, payload, publishing=False):
 async def upload(request: Request, workspace_id: int, module: str, filename: str = Query(max_length=180), user=Depends(staff), db=Depends(get_db)):
     service.workspace_access(db, user, workspace_id, module)
     if module not in MEDIA_MODULES: raise HTTPException(422, 'القسم لا يدعم رفع الوسائط')
+    check_name(filename)
     audio = filename.lower().endswith('.mp3')
     if audio:
         raise HTTPException(422, 'ملف الصوت غير مدعوم')
@@ -138,6 +140,7 @@ async def upload(request: Request, workspace_id: int, module: str, filename: str
         if len(content) + len(chunk) > MAX_VIDEO: raise HTTPException(413, 'الحد الأقصى للفيديو 64 ميغابايت والصورة 8 ميغابايت')
         content.extend(chunk)
     kind, mime = identify(content, filename)
+    check_format(filename, mime, content)
     if module == 'competition_guide' and mime != 'application/pdf':
         raise HTTPException(422, 'ارفعي ملف PDF فقط')
     if module == 'initiatives' and kind not in ('image', 'video'):

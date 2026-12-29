@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.cms.service import audit
+from app.auth.limits import login_budget
 from app.auth.password import hash_password, verify_password
 from app.core.config import settings
 from app.db.database import get_db
@@ -35,7 +36,7 @@ def issue_session(db, user):
         profile = TeacherProfile(user_id=user.id, session_version=0)
         db.add(profile)
         db.commit()
-    token = jwt.encode({"sub": str(user.id), "aud": AUDIENCE, "role": "teacher", "ver": profile.session_version, "user_ver": user.token_version,
+    token = jwt.encode({"sub": str(user.id), "aud": AUDIENCE, "iss": "wemath", "iat": datetime.now(timezone.utc), "role": "teacher", "ver": profile.session_version, "user_ver": user.token_version,
                         "exp": datetime.now(timezone.utc) + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)},
                        settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
     return {"access_token": token, "token_type": "bearer", "user": profile_payload(db, user)}
@@ -61,6 +62,7 @@ def register(db, data):
 
 
 def login(db, data):
+    login_budget(db, data.username)
     user = db.scalar(select(User).where(func.lower(User.username) == data.username))
     if not user or not user.is_active or not verify_password(data.password, user.password_hash) or not is_teacher(db, user):
         raise PlatformError("بيانات دخول المعلّم غير صحيحة", 401)
@@ -74,7 +76,7 @@ def teacher_required(credentials: HTTPAuthorizationCredentials | None = Depends(
         raise PlatformError("سجّل دخول المعلّم أولًا", 401)
     try:
         claims = jwt.decode(credentials.credentials, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM],
-                            audience=AUDIENCE, options={"require": ["sub", "exp", "aud", "ver", "user_ver", "role"]})
+                            audience=AUDIENCE, issuer="wemath", options={"strict_aud": True, "require": ["iss", "iat", "sub", "exp", "aud", "ver", "user_ver", "role"]})
         user = db.get(User, int(claims["sub"]))
         profile = db.get(TeacherProfile, user.id) if user else None
         if not user or not profile or not user.is_active or claims["role"] != "teacher" or claims["ver"] != profile.session_version or claims["user_ver"] != user.token_version or not is_teacher(db, user):

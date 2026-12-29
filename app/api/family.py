@@ -5,6 +5,7 @@ from app.activities.dashboard import learning_dashboard
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from app.auth.limits import login_budget
 from app.auth.dependencies import require_roles
 from app.db.database import get_db
 from app.models.user import User
@@ -45,6 +46,7 @@ def create_child(data: ChildCreateRequest, parent: User = Depends(parent_user), 
 @router.post("/children/link", status_code=201)
 def link_child(data: LoginRequest, parent: User = Depends(parent_user), db: Session = Depends(get_db)):
     try:
+        login_budget(db, data.username)
         child = family.link_child(db, parent.id, data)
         audit(db, parent, 'family.link', child.id)
         commit(db)

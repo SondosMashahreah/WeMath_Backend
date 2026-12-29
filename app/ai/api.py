@@ -1,4 +1,6 @@
 
+from urllib.parse import urlsplit
+import re
 import httpx
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -78,6 +80,12 @@ async def forward_chat(data: AIChatRequest, role: AgentRole, db: Session, contex
             detail="AI service is not configured",
         )
 
+    endpoint = urlsplit(settings.N8N_WEBHOOK_URL)
+    if settings.production and (
+        endpoint.scheme != "https" or not re.fullmatch(r"[a-z0-9-]+\.app\.n8n\.cloud", endpoint.netloc)
+        or not endpoint.path.startswith("/webhook/")
+    ):
+        raise HTTPException(503, "راجعي إعدادات المساعد")
     if not settings.N8N_WEBHOOK_SECRET:
         raise HTTPException(
             status_code=503,
@@ -100,7 +108,7 @@ async def forward_chat(data: AIChatRequest, role: AgentRole, db: Session, contex
 
     try:
         async with httpx.AsyncClient(
-            timeout=httpx.Timeout(60.0, connect=10.0)
+            timeout=httpx.Timeout(60.0, connect=10.0), follow_redirects=False, trust_env=False
         ) as client:
 
             response = await client.post(
@@ -111,12 +119,8 @@ async def forward_chat(data: AIChatRequest, role: AgentRole, db: Session, contex
 
             response.raise_for_status()
 
-    except httpx.TimeoutException as exc:
-        logger.error(
-            "n8n webhook timeout: %s",
-            str(exc),
-        )
-
+    except httpx.TimeoutException:
+        logger.error("n8n TimeoutException")
         raise HTTPException(
             status_code=504,
             detail="AI service timed out",
@@ -130,12 +134,8 @@ async def forward_chat(data: AIChatRequest, role: AgentRole, db: Session, contex
             detail="AI service returned an HTTP error",
         ) from None
 
-    except httpx.RequestError as exc:
-        logger.error(
-            "Could not connect to n8n: %s",
-            repr(exc),
-        )
-
+    except httpx.RequestError:
+        logger.error("n8n RequestError")
         raise HTTPException(
             status_code=502,
             detail="Could not connect to AI service",

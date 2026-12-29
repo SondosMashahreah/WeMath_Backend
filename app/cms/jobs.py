@@ -5,6 +5,9 @@ from contextlib import asynccontextmanager
 from fastapi import HTTPException
 from sqlalchemy import select, func
 
+import time
+from app.auth.limits import RequestWindow, purge_windows
+from app.auth.recovery import Recovery
 from app.activities.contracts import Save
 from app.activities.attempts import save, StaleAttempt
 from app.domain.learning import DomainError
@@ -71,6 +74,9 @@ def expire(db):
 
 def tick():
     with SessionLocal() as db:
+        purge_windows(db)
+        db.query(Recovery).filter(Recovery.until <= int(time.time())).delete()
+        db.commit()
         dispatch(db)
         expire(db)
 
@@ -89,6 +95,8 @@ async def lifespan(app):
     if get_db in app.dependency_overrides:
         yield
         return
+    tables = [RequestWindow.__table__, Recovery.__table__]
+    RequestWindow.metadata.create_all(engine, tables=tables, checkfirst=True)
     Revision.__table__.create(engine,checkfirst=True)
     TimedAttempt.__table__.create(engine,checkfirst=True)
     job=asyncio.create_task(worker())

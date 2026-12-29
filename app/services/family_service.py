@@ -18,7 +18,7 @@ def owned_child(db: Session, parent_id: int, child_id: int, lock=False):
     if lock:
         statement = statement.with_for_update()
     user = db.scalar(statement)
-    if user is None:
+    if user is None or set(get_user_roles(db, user.id)) != {"student"}:
         raise DomainError("الطفل غير موجود في حسابك", 404)
     return user
 
