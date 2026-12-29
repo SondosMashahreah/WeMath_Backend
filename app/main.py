@@ -1,6 +1,5 @@
 from app.daily.api import router as daily_router
 from app.activities.api import router as activities_router
-import app.activities.dashboard  # Registers the student dashboard on the activity router.
 from time import perf_counter
 
 from fastapi import FastAPI, HTTPException
@@ -31,7 +30,9 @@ from app.db.database import engine
 from app.ai.api import router as ai_router
 
 
-from app.cms.lifecycle import lifespan
+from app.cms.jobs import lifespan
+from app.cms.lifecycle import router as lifecycle_router
+from app.cms.grading import router as grading_router
 app = FastAPI(
     lifespan=lifespan,
     title=settings.APP_NAME,
@@ -77,6 +78,8 @@ install_platform(app)
 app.include_router(ai_router)
 app.include_router(daily_router)
 app.include_router(cms_router)
+app.include_router(lifecycle_router)
+app.include_router(grading_router)
 app.include_router(management_router)
 app.include_router(coverage_router)
 app.include_router(games_router)

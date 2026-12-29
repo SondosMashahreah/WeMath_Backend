@@ -4,7 +4,9 @@ from zipfile import ZipFile
 from xml.etree import ElementTree as ET
 from test_phase_one import family,mcq,written,lesson,path,uuid4
 from test_coverage import setup_account,create_access_token
-from app.cms.lifecycle import dispatch,Revision,Attempt
+from app.cms.jobs import dispatch
+from app.cms.history import Revision
+from app.models.activity import ActivityAttempt as Attempt
 
 
 def test_schedule(client):
@@ -58,7 +60,8 @@ def test_marks_and_deadline(client,family):
 
 
 def test_expiry_without_open_browser(client,family):
-    from app.cms.lifecycle import expire,TimedAttempt
+    from app.cms.jobs import expire
+    from app.models.activity import TimedAttempt
     add,start,submit,report,sh=family
     row=start(add('quiz',questions=[mcq],rules=dict(minutes=2)))
     assert submit(row,{'0':0},complete=False).is_success

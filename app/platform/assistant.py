@@ -43,7 +43,7 @@ def calculate(expression):
 def respond(db, data):
     expression = data.message.translate(TRANSLATION).strip().replace("^", "**")
     expression = re.sub(r"^(احسب|كم يساوي)\s*", "", expression).rstrip("؟?=").strip()
-    base = {"is_demo": True, "mode": "local", "sources": [], "steps": []}
+    base = {"is_demo": False, "mode": "local", "sources": [], "steps": []}
     if re.fullmatch(r"[0-9\s.+*/()\-]+", expression):
         try:
             result, steps = calculate(expression)
@@ -56,5 +56,5 @@ def respond(db, data):
     if data.grade:
         statement = statement.where(CurriculumBook.grade == data.grade)
     rows = db.execute(statement.order_by(CurriculumBook.grade, CurriculumBook.id, CurriculumLesson.position).limit(5)).all()
-    return {**base, "answer": "وجدت هذه الدروس في فهرس المنهاج:" if rows else "أستطيع حساب عبارة مثل (١٢ + ٨) ÷ ٤، أو البحث عن عنوان درس مثل الكسور. هذه نسخة تجريبية محدودة؛ لا يوجد نموذج ذكاء اصطناعي متصل.",
+    return {**base, "answer": "وجدت هذه الدروس في فهرس المنهاج:" if rows else "لم أجد درسًا بهذا العنوان. جرّب كلمة واحدة مثل الكسور، أو اكتب عملية حسابية مثل (١٢ + ٨) ÷ ٤.",
             "sources": [{"title": lesson.title, "grade": book.grade, "book": book.title, "source_url": book.source_url} for lesson, book in rows]}

@@ -4,7 +4,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from app.auth.dependencies import get_current_user, require_roles
+from .dependencies import admin, staff
+from .history import capture
 from app.auth.password import hash_password
 from app.db.database import get_db
 from app.models import Role, User, UserRole
@@ -15,12 +16,6 @@ from app.platform.models import PlatformEntry
 from .schemas import Payload, ContentWrite, StaffCreate, StaffUpdate, Transition, WorkspaceWrite
 
 router = APIRouter(prefix="/api/cms", tags=["Content management"])
-admin = require_roles("admin")
-
-
-def staff(user=Depends(get_current_user), db=Depends(get_db)):
-    service.require_staff(db, user)
-    return user
 
 
 def workspace_payload(db, row):
@@ -224,7 +219,6 @@ def new_content(db, user, data):
                   payload=data.payload.model_dump(mode="json"), author_id=user.id, status="draft", version=1)
     db.add(row)
     db.flush()
-    from .lifecycle import capture
     capture(db,row,user,"create")
     service.audit(db, user, "content.create", row.id)
     return row
@@ -269,7 +263,6 @@ def edit_content(content_id: int, data: ContentWrite, user=Depends(staff), db: S
     workspace = db.get(Workspace, row.workspace_id)
     data.payload.lesson_audience = service.lesson_audience(
         workspace, row.module, data.payload.lesson_audience or row.payload.get("lesson_audience"))
-    from .lifecycle import capture
     capture(db,row)
     row.title, row.payload = data.title, data.payload.model_dump(mode="json")
     # Published snapshot remains live until explicitly republished or withdrawn.
@@ -284,7 +277,6 @@ def edit_content(content_id: int, data: ContentWrite, user=Depends(staff), db: S
 def transition(content_id: int, data: Transition, user=Depends(staff), db: Session = Depends(get_db)):
     row = service.content_access(db, user, content_id, lock=True)
     service.check_version(row, data.version)
-    from .lifecycle import capture
     capture(db,row)
     if row.status == 'archived' and data.status != 'draft':
         raise HTTPException(409,'استعيدي المادة كمسودة أولًا')

@@ -10,7 +10,7 @@ from app.models import (ActivityAttempt, Classroom, Member, ParentChild, Role,
 from app.platform.models import PlatformEntry
 from app.services.family_service import reserve_slot
 from app.core.config import settings
-from .api import admin
+from .dependencies import admin
 from .models import Audit, Content, MediaAsset
 from .schemas import Strict
 from .service import audit, get_user_roles

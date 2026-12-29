@@ -17,7 +17,7 @@ from sqlalchemy import and_, case, func, or_, select, text
 from app.core.config import settings
 from app.db.database import get_db
 from . import service
-from .api import staff
+from .dependencies import staff
 from .catalog import MODULES
 from .models import MediaAsset as Asset
 

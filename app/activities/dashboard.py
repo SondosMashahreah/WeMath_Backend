@@ -1,11 +1,10 @@
 """Read-only student dashboard, derived from current published content and private attempts."""
 from collections import defaultdict
 from datetime import timezone
-from fastapi import Depends, HTTPException
+from app.domain.learning import DomainError
 from sqlalchemy import select, inspect
 from sqlalchemy.orm import defer
-from app.activities.api import router, student, digest
-from app.db.database import get_db
+from app.activities.contracts import digest
 from app.models.activity import ActivityAttempt
 from app.models.learning import StudentProfile, LessonProgress
 from app.models.curriculum import CurriculumBook, CurriculumUnit, CurriculumLesson
@@ -14,15 +13,14 @@ from app.cms.models import PublishedResource
 from app.games.models import TeacherGame
 
 
-@router.get('/dashboard')
-def dashboard(user=Depends(student), db=Depends(get_db)):
-    dashboard_data = learning_dashboard(db, user.id)
+def student_dashboard(db, student_id):
+    dashboard_data = learning_dashboard(db, student_id)
     if inspect(db.connection()).has_table('studio_recipients'):
         from app.models.studio import Classroom, Recipient, Task
         dashboard_data['assignments_available'] = bool(db.scalar(
             select(Recipient.task).join(Task, Task.id == Recipient.task)
             .join(Classroom, Classroom.id == Task.room)
-            .where(Recipient.learner == user.id, Task.cancelled.is_(False),
+            .where(Recipient.learner == student_id, Task.cancelled.is_(False),
                    Classroom.archived.is_(False), Classroom.book_id.in_(
                        [u['book_id'] for u in dashboard_data['units']])).limit(1)))
     return dashboard_data
@@ -77,7 +75,7 @@ def current_completions(db,student_id,lesson_ids):
 def learning_dashboard(db, student_id, *, family_view=None):
     profile=db.get(StudentProfile,student_id)
     if not profile or not profile.grade or profile.grade in (11,12) and not profile.track:
-        raise HTTPException(409,'أكمل صفك ومسارك الدراسي أولًا')
+        raise DomainError('أكمل صفك ومسارك الدراسي أولًا', 409)
     lessons=db.execute(select(CurriculumLesson,CurriculumUnit,CurriculumBook)
         .join(CurriculumUnit,CurriculumUnit.id==CurriculumLesson.unit_id)
         .join(CurriculumBook,CurriculumBook.id==CurriculumUnit.book_id)

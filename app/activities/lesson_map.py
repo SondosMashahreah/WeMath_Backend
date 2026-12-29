@@ -30,7 +30,7 @@ def percent(row, item):
 
 
 def lesson_map(db, student_id, lesson):
-    from app.activities.api import digest
+    from app.activities.contracts import digest
     if not inspect(db.connection()).has_table('activity_attempts'):
         return []
     revisions = {}

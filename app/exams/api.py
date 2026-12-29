@@ -10,7 +10,7 @@ from pydantic import Field, model_validator
 from sqlalchemy import select, func, or_
 from sqlalchemy.orm import Session
 from app.db.database import get_db
-from app.cms.api import staff
+from app.cms.dependencies import staff
 from app.cms import service
 from app.cms.models import ExamBankItem
 from .schemas import Strict, Question, Exam

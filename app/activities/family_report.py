@@ -1,7 +1,7 @@
 """Family projection. Only explicit learning events count, never automatic saves."""
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
-from app.activities.api import digest
+from app.activities.contracts import digest
 
 LOCAL = ZoneInfo("Asia/Jerusalem")
 

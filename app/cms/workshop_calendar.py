@@ -7,7 +7,7 @@ from sqlalchemy import String, cast, func, or_, select
 from app.db.database import get_db
 from app.platform.models import PlatformEntry
 from app.platform.domain import SECTIONS
-from .api import staff
+from .dependencies import staff
 from .models import Content
 from . import service
 from app.platform.competition_calendar import FEATURED_COMPETITIONS

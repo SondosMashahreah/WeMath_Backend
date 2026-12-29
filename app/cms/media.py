@@ -13,7 +13,7 @@ from fastapi.responses import Response
 from sqlalchemy import delete, func, select
 from app.core.config import settings
 from app.db.database import get_db
-from .api import staff
+from .dependencies import staff
 from . import service
 from .models import MediaAsset, PublishedMedia, Workspace, PublishedResource
 from .catalog import TEACHER_TYPES

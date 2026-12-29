@@ -12,7 +12,7 @@ from app.db.database import get_db
 from app.platform.auth import teacher_required
 from app.auth.dependencies import require_roles
 from app.services.family_service import owned_child
-from app.activities.api import digest, Activity
+from app.activities.contracts import digest, Activity
 from app.models import User, CurriculumBook, CurriculumLesson, StudentProfile
 from app.models.activity import ActivityAttempt
 from app.models.studio import Classroom, Member, Task, Recipient

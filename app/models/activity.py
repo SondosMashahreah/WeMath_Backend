@@ -27,3 +27,9 @@ class ActivityAttempt(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class TimedAttempt(Base):
+    __tablename__ = "cms_attempt_deadlines"
+    attempt: Mapped[str] = mapped_column(String(36), primary_key=True)
+    due: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)

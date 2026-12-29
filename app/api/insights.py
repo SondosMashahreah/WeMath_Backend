@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select, inspect
-from app.activities.api import digest
+from app.activities.contracts import digest
 from app.activities.dashboard import learning_dashboard
 from app.activities.family_report import local_time, LOCAL
 from app.api.studio import learner_view, published, task_info

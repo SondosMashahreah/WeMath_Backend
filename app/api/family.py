@@ -1,6 +1,6 @@
 from typing import Literal
 from app.cms.service import audit
-from app.activities.api import ready
+from app.activities.dependencies import ready
 from app.activities.dashboard import learning_dashboard
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.exc import IntegrityError
