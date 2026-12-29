@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     APP_PORT: int = 8100
 
     DB_HOST: str = "localhost"
+    DB_POOL_SIZE: int = Field(default=5, ge=1, le=100)
+    DB_POOL_OVERFLOW: int = Field(default=5, ge=0, le=100)
     DB_PORT: int = 5433
     DB_NAME: str = "wemath"
     DB_USER: str = "wemath"

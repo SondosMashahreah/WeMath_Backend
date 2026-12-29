@@ -24,7 +24,7 @@ def overview(days: int = Query(30, ge=1, le=365), db=Depends(get_db)):
     start = datetime.combine(today - timedelta(days=days-1), datetime.min.time(), timezone.utc)
 
     def count(model, *conditions):
-        return db.scalar(select(func.count()).select_from(model).where(*conditions))
+        return select(func.count()).select_from(model).where(*conditions).scalar_subquery()
 
     def daily(stamp):
         day = func.date(stamp)
@@ -32,14 +32,25 @@ def overview(days: int = Query(30, ge=1, le=365), db=Depends(get_db)):
 
     signups, changes = daily(User.created_at), daily(Audit.created_at)
     dates = [str(start.date() + timedelta(days=n)) for n in range(days)]
-    return dict(users=count(User), enabled=count(User, User.is_active), links=count(ParentChild),
-                learners=db.scalar(select(func.count(func.distinct(ActivityAttempt.student_id))).where(
-                    ActivityAttempt.updated_at >= start)),
-                completed=count(ActivityAttempt, ActivityAttempt.completed_at >= start),
+    # Count accounts in one scan. Independent scalar subqueries avoid
+    # multiplying unrelated rows and let each date range use its own index.
+    users, enabled, links, learners, completed, media_bytes = db.execute(
+        select(
+            func.count(User.id),
+            func.count().filter(User.is_active),
+            count(ParentChild),
+            select(func.count(func.distinct(ActivityAttempt.student_id)))
+            .where(ActivityAttempt.updated_at >= start).scalar_subquery(),
+            count(ActivityAttempt, ActivityAttempt.completed_at >= start),
+            select(func.coalesce(func.sum(MediaAsset.size), 0)).scalar_subquery(),
+        ).select_from(User)
+    ).one()
+    return dict(users=users, enabled=enabled, links=links, learners=learners,
+                completed=completed,
                 roles=dict(db.execute(select(Role.name, func.count(UserRole.id)).outerjoin(
                     UserRole, UserRole.role_id == Role.id).group_by(Role.name)).all()),
                 content=dict(db.execute(select(Content.status, func.count()).where(Content.module != "student_library").group_by(Content.status)).all()),
-                media_bytes=db.scalar(select(func.coalesce(func.sum(MediaAsset.size), 0))),
+                media_bytes=media_bytes,
                 storage=settings.CMS_STORAGE,
                 series=[dict(day=d, registrations=signups.get(d, 0), actions=changes.get(d, 0)) for d in dates])
 

@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from app.api.catalog_cache import CatalogCache
+from fastapi import Request, APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
@@ -85,8 +86,15 @@ def get_book(book_id: str, db: Session = Depends(get_db)):
     return book_payload(book)
 
 
+catalog_cache = CatalogCache()
+
+
 @router.get("/catalog")
-def get_catalog(db: Session = Depends(get_db)):
+def get_catalog(request: Request, db: Session = Depends(get_db)):
+    return catalog_cache.response(db, load_catalog, request.headers.get("accept-encoding", ""))
+
+
+def load_catalog(db: Session):
     statement = (
         select(CurriculumBook)
         .options(
