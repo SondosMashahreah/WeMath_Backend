@@ -1,3 +1,4 @@
+from . import responses
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -160,7 +161,7 @@ def edit_workspace(workspace_id: int, data: WorkspaceWrite, user=Depends(admin),
     return save_workspace(db, user, data, row)
 
 
-@router.get("/content")
+@router.get("/content", response_model=responses.ContentPage)
 def list_content(area: str = '', category: str = '', competition_key: str = '', team_type: Literal["students", "teachers", "other"] | None = None, workspace_id: int | None = None, module: str | None = None, status: str | None = None,
                  q: str = Query("", max_length=100), offset: int = Query(0, ge=0), limit: int = Query(25, ge=1, le=100),
                  user=Depends(staff), db: Session = Depends(get_db)):
@@ -224,7 +225,7 @@ def new_content(db, user, data):
     return row
 
 
-@router.post("/content", status_code=201)
+@router.post("/content", status_code=201, response_model=responses.ContentView)
 def create_content(data: ContentWrite, user=Depends(staff), db: Session = Depends(get_db)):
     row = new_content(db, user, data)
     db.commit()
@@ -235,7 +236,7 @@ class ImportBatch(BaseModel):
     items: list[ContentWrite] = Field(min_length=1, max_length=100)
 
 
-@router.post("/import", status_code=201)
+@router.post("/import", status_code=201, response_model=responses.ImportReceipt)
 def import_batch(data: ImportBatch, user=Depends(staff), db: Session = Depends(get_db)):
     # Validate every scope first. All rows and their audits commit atomically.
     for item in data.items:
@@ -245,12 +246,12 @@ def import_batch(data: ImportBatch, user=Depends(staff), db: Session = Depends(g
     return {"created": len(rows), "ids": [row.id for row in rows]}
 
 
-@router.get("/content/{content_id}")
+@router.get("/content/{content_id}", response_model=responses.ContentView)
 def get_content(content_id: int, user=Depends(staff), db: Session = Depends(get_db)):
     return service.serialize(service.content_access(db, user, content_id))
 
 
-@router.put("/content/{content_id}")
+@router.put("/content/{content_id}", response_model=responses.ContentView)
 def edit_content(content_id: int, data: ContentWrite, user=Depends(staff), db: Session = Depends(get_db)):
     row = service.content_access(db, user, content_id, lock=True)
     service.check_version(row, data.version)
@@ -273,7 +274,7 @@ def edit_content(content_id: int, data: ContentWrite, user=Depends(staff), db: S
     return service.serialize(row)
 
 
-@router.post("/content/{content_id}/status")
+@router.post("/content/{content_id}/status", response_model=responses.ContentView)
 def transition(content_id: int, data: Transition, user=Depends(staff), db: Session = Depends(get_db)):
     row = service.content_access(db, user, content_id, lock=True)
     service.check_version(row, data.version)

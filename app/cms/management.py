@@ -11,14 +11,15 @@ from app.platform.models import PlatformEntry
 from app.services.family_service import reserve_slot
 from app.core.config import settings
 from .dependencies import admin
+from . import responses
 from .models import Audit, Content, MediaAsset
 from .schemas import Strict
 from .service import audit, get_user_roles
 
-router = APIRouter(prefix='/api/cms', dependencies=[Depends(admin)])
+router = APIRouter(prefix='/api/cms', tags=['Administration'], dependencies=[Depends(admin)])
 
 
-@router.get('/overview')
+@router.get('/overview', response_model=responses.Overview)
 def overview(days: int = Query(30, ge=1, le=365), db=Depends(get_db)):
     today = datetime.now(timezone.utc).date()
     start = datetime.combine(today - timedelta(days=days-1), datetime.min.time(), timezone.utc)
@@ -59,7 +60,7 @@ def brief(u):
     return dict(id=u.id, name=u.full_name, username=u.username, active=u.is_active)
 
 
-@router.get('/accounts')
+@router.get('/accounts', response_model=responses.AccountsPage)
 def accounts(q: str = Query('', max_length=100), role: str = '', active: bool | None = None,
              offset: int = Query(0, ge=0), db=Depends(get_db)):
     filters = []
@@ -85,7 +86,7 @@ def accounts(q: str = Query('', max_length=100), role: str = '', active: bool | 
                             version=u.token_version, created=u.created_at) for u in users])
 
 
-@router.get('/accounts/{uid}/classes')
+@router.get('/accounts/{uid}/classes', response_model=list[responses.AccountClass])
 def classes(uid: int, db=Depends(get_db)):
     q = select(Classroom, Member, User).join(User, User.id == Classroom.owner).outerjoin(
         Member, (Member.room == Classroom.id) & (Member.learner == uid)).where(
@@ -109,7 +110,7 @@ def commit(db):
         raise HTTPException(409, 'تعارض في بيانات الحساب أو الربط. حدّث الصفحة وراجع البيانات.') from None
 
 
-@router.patch('/accounts/{uid}')
+@router.patch('/accounts/{uid}', response_model=responses.Acknowledged)
 def edit(uid: int, data: Edit, user=Depends(admin), db=Depends(get_db)):
     row = db.scalar(select(User).where(User.id == uid).with_for_update())
     if not row:
@@ -143,7 +144,7 @@ class Transfer(Strict):
     parent: int | None
 
 
-@router.put('/accounts/{uid}/parent')
+@router.put('/accounts/{uid}/parent', response_model=responses.Acknowledged)
 def transfer(uid: int, data: Transfer, user=Depends(admin), db=Depends(get_db)):
     ids = {uid, data.previous, data.parent} - {None}
     people = {u.id: u for u in db.scalars(select(User).where(User.id.in_(ids)).order_by(User.id).with_for_update())}
@@ -174,7 +175,7 @@ def transfer(uid: int, data: Transfer, user=Depends(admin), db=Depends(get_db)):
     return {'ok': True}
 
 
-@router.get('/teacher-history')
+@router.get('/teacher-history', response_model=responses.HistoryPage)
 def history(q: str = Query('', max_length=100), offset: int = Query(0, ge=0), db=Depends(get_db)):
     filters = [PlatformEntry.section == 'teacher_resources', PlatformEntry.title.icontains(q, autoescape=True)]
     rows = db.scalars(select(PlatformEntry).where(*filters).order_by(PlatformEntry.id).offset(offset).limit(25))
@@ -187,7 +188,7 @@ class Availability(Strict):
     published: bool
 
 
-@router.patch('/teacher-history')
+@router.patch('/teacher-history', response_model=responses.Acknowledged)
 def availability(data: Availability, user=Depends(admin), db=Depends(get_db)):
     row = db.scalar(select(PlatformEntry).where(PlatformEntry.section == 'teacher_resources',
                                                PlatformEntry.id == data.id).with_for_update())

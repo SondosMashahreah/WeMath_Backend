@@ -1,3 +1,4 @@
+from app.domain.learning import DomainError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.auth.password import hash_password, verify_password
@@ -33,7 +34,7 @@ def validate_student_track(db: Session, grade: int | None, track: str | None):
         return None
     options = available_tracks(db, grade)
     if options and track not in options:
-        raise ValueError("???? ?????? ??????? ?? ??? ??? ????")
+        raise DomainError("المسار الدراسي لا يتوافق مع الصف المختار", 422)
     return track
 
 

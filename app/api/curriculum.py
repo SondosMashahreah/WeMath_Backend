@@ -1,3 +1,4 @@
+from app.schemas.curriculum import Book, Books, Catalog, Grades
 from app.api.catalog_cache import CatalogCache
 from fastapi import Request, APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
@@ -46,7 +47,7 @@ def book_payload(book, include_units=True):
     return payload
 
 
-@router.get("/grades")
+@router.get("/grades", response_model=Grades)
 def list_grades(db: Session = Depends(get_db)):
     grades = db.scalars(
         select(CurriculumBook.grade).distinct().order_by(CurriculumBook.grade)
@@ -54,7 +55,7 @@ def list_grades(db: Session = Depends(get_db)):
     return {"grades": grades}
 
 
-@router.get("/books")
+@router.get("/books", response_model=Books)
 def list_books(
     grade: int | None = Query(default=None, ge=1, le=12),
     db: Session = Depends(get_db),
@@ -71,7 +72,7 @@ def list_books(
     return {"books": [book_payload(book, include_units=False) for book in books]}
 
 
-@router.get("/books/{book_id}")
+@router.get("/books/{book_id}", response_model=Book)
 def get_book(book_id: str, db: Session = Depends(get_db)):
     statement = (
         select(CurriculumBook)
@@ -89,7 +90,7 @@ def get_book(book_id: str, db: Session = Depends(get_db)):
 catalog_cache = CatalogCache()
 
 
-@router.get("/catalog")
+@router.get("/catalog", response_model=Catalog)
 def get_catalog(request: Request, db: Session = Depends(get_db)):
     return catalog_cache.response(db, load_catalog, request.headers.get("accept-encoding", ""))
 

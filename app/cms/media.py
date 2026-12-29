@@ -1,3 +1,4 @@
+from app.core.uploads import chunks, binary_body, MEDIA_RESPONSES
 from .upload_policy import check_name, check_format, office_members_allowed
 from io import BytesIO
 from zipfile import ZipFile, BadZipFile
@@ -122,9 +123,10 @@ def validate_media(db, workspace_id, module, payload, publishing=False):
             raise HTTPException(422, 'أضف وصفًا بديلًا لكل صورة قبل النشر')
 
 
-@router.post('/api/cms/media', status_code=201)
+@router.post('/api/cms/media', status_code=201, openapi_extra=binary_body(
+    'application/octet-stream', 'Raw file bytes, not multipart. Send the original MIME type when known.'))
 async def upload(request: Request, workspace_id: int, module: str, filename: str = Query(max_length=180), user=Depends(staff), db=Depends(get_db)):
-    service.workspace_access(db, user, workspace_id, module)
+    await run_in_threadpool(service.workspace_access, db, user, workspace_id, module)
     if module not in MEDIA_MODULES: raise HTTPException(422, 'القسم لا يدعم رفع الوسائط')
     check_name(filename)
     audio = filename.lower().endswith('.mp3')
@@ -134,11 +136,16 @@ async def upload(request: Request, workspace_id: int, module: str, filename: str
     if html and module not in HTML_MODULES:
         raise HTTPException(422, 'هذا القسم لا يدعم ملفات HTML')
     content = bytearray()
-    async for chunk in request.stream():
+    async for chunk in chunks(request):
         if html and len(content) + len(chunk) > MAX_HTML:
             raise HTTPException(413, 'حد ملف HTML هو 10 ميغابايت')
         if len(content) + len(chunk) > MAX_VIDEO: raise HTTPException(413, 'الحد الأقصى للفيديو 64 ميغابايت والصورة 8 ميغابايت')
         content.extend(chunk)
+    return await run_in_threadpool(save_upload, db, user, workspace_id, module, filename, content)
+
+
+def save_upload(db, user, workspace_id, module, filename, content):
+    # Keep synchronous quota locks, validation, storage and commit off the event loop.
     kind, mime = identify(content, filename)
     check_format(filename, mime, content)
     if module == 'competition_guide' and mime != 'application/pdf':
@@ -159,10 +166,10 @@ async def upload(request: Request, workspace_id: int, module: str, filename: str
     asset = MediaAsset(id=str(uuid4()), workspace_id=workspace_id, module=module, author_id=user.id,
                        filename=filename.replace('\\', '/').split('/')[-1], kind=kind, mime=mime, size=len(content), data=bytes(content))
     if module in TEACHER_LIBRARY and r2_video.configured():
-        await run_in_threadpool(store_teacher_file, asset)
+        store_teacher_file(asset)
         asset.data = TEACHER_MARKER
     elif settings.CMS_STORAGE == 'supabase':
-        await run_in_threadpool(storage.store, asset, bytes(content))
+        storage.store(asset, asset.data)
         asset.data = b''
     db.add(asset)
     service.audit(db, user, 'media.upload', asset.id)
@@ -198,7 +205,7 @@ def media_response(asset, request):
     return Response(content=reader(asset, start, end), status_code=status, media_type=asset.mime, headers=headers)
 
 
-@router.get('/api/cms/media/{asset_id}')
+@router.get('/api/cms/media/{asset_id}', responses=MEDIA_RESPONSES)
 def private_media(asset_id: str, request: Request, user=Depends(staff), db=Depends(get_db)):
     asset = db.get(MediaAsset, asset_id)
     if not asset or asset.module in ('student_library','member_work','community'): raise HTTPException(404, 'الملف غير موجود')
@@ -206,7 +213,7 @@ def private_media(asset_id: str, request: Request, user=Depends(staff), db=Depen
     return media_response(asset, request)
 
 
-@router.get('/api/media/{asset_id}')
+@router.get('/api/media/{asset_id}', responses=MEDIA_RESPONSES)
 def public_media(asset_id: str, request: Request, db=Depends(get_db)):
     teacher_ids = select(PublishedResource.content_id).where(PublishedResource.resource_type.in_((*TEACHER_TYPES, "class_activity")))
     private_ids = select(Content.id).where(Content.module.in_((*PARENT_MODULES, *TEACHER_LIBRARY, 'student_library')))
@@ -224,7 +231,7 @@ def publish_media(db, row):
     for ref in row.payload.get('media', []): db.add(PublishedMedia(content_id=row.id, asset_id=ref['asset_id']))
 
 
-@router.get('/api/platform/teachers/lesson-media/{asset_id}')
+@router.get('/api/platform/teachers/lesson-media/{asset_id}', responses=MEDIA_RESPONSES)
 def lesson_media(asset_id: str, request: Request, user=Depends(teacher_required), db=Depends(get_db)):
     allowed = db.scalar(select(PublishedMedia.asset_id).join(
         PublishedResource, PublishedResource.content_id == PublishedMedia.content_id

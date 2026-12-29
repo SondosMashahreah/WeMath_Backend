@@ -39,17 +39,28 @@ def add_child(db: Session, parent_id: int, data):
     return child
 
 
-def link_child(db: Session, parent_id: int, data):
-    slot = reserve_slot(db, parent_id)
+def attach(db: Session, parent_id: int, data, *, ensure=False):
+    # The caller holds the parent lock. Recheck the student's credentials
+    # after locking if a password change raced authentication.
     child = authenticate_user(db, data.username, data.password)
-    if not child or set(get_user_roles(db, child.id)) != {"student"}:
-        raise DomainError("تعذّر ربط الحساب؛ تحقق من بيانات دخول الطالب", 400)
-    db.scalar(select(User).where(User.id == child.id).with_for_update())
-    if db.get(ParentChild, child.id):
+    invalid = DomainError("تعذّر ربط الحساب؛ تحقق من بيانات دخول الطالب", 400)
+    if not child:
+        raise invalid
+    previous = child.password_hash
+    db.refresh(child, with_for_update=True)
+    if (not child.is_active or child.password_hash != previous or
+            child.username != data.username.strip().lower() or
+            set(get_user_roles(db, child.id)) != {"student"}):
+        raise invalid
+    link = db.get(ParentChild, child.id)
+    if link:
+        if ensure and link.parent_id == parent_id:
+            return child, False
         raise DomainError("الحساب مرتبط بولي أمر بالفعل", 409)
+    slot = reserve_slot(db, parent_id)
     db.add(ParentChild(parent_id=parent_id, child_id=child.id, slot=slot))
     db.flush()
-    return child
+    return child, True
 
 
 def update_child(db: Session, parent_id: int, child_id: int, data):

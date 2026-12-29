@@ -1,99 +1,55 @@
-from app.daily.api import router as daily_router
-from app.activities.api import router as activities_router
 from time import perf_counter
 
-from fastapi import FastAPI, HTTPException
-from fastapi.exception_handlers import http_exception_handler
+from fastapi import Depends, FastAPI, Request
+from app.api.routes import mount_v1
+from app.core.api_errors import install_errors, trace
+from app.schemas.api import ApiError, Live, Health
 from fastapi.responses import JSONResponse
-from app.domain.learning import DomainError
-from app.api.insights import router as insights_router
-from app.api.studio import router as studio_router
-from app.api.family import router as family_router
-from app.api.learning import router as learning_router
-from fastapi import Depends
 from app.auth.limits import request_budget
-from app.auth.recovery import router as recovery_router
+from app.cms.jobs import lifespan
 from app.core.http_security import install_security
 from sqlalchemy import text
 
-from app.api.auth import router as auth_router
-from app.cms.api import router as cms_router
-from app.cms.management import router as management_router
-from app.cms.coverage import router as coverage_router
-from app.games.api import router as games_router
-from app.cms.media import router as media_router
-from app.cms.workshop_calendar import router as workshop_calendar_router
-from app.exams.api import router as exams_router
-from app.platform.api import install_platform
-from app.api.curriculum import router as curriculum_router
-from app.api.users import router as users_router
 from app.core.config import settings
 from app.db.database import engine
 
-from app.ai.api import router as ai_router
 
-
-from app.cms.jobs import lifespan
-from app.cms.lifecycle import router as lifecycle_router
-from app.cms.grading import router as grading_router
 app = FastAPI(
     lifespan=lifespan,
     dependencies=[Depends(request_budget)],
     openapi_url=None if settings.production else "/openapi.json",
     title=settings.APP_NAME,
-    version="1.0.0",
+    version="1.1.0",
+    description="WE MATH API v1 · Stable /api paths. X-Request-ID identifies requests. "
+                "Use a new major path for future incompatible contracts.",
+    responses={status: {"model": ApiError} for status in (422, 500, 503)},
 )
 
 
-@app.exception_handler(HTTPException)
-async def localized_service_error(request, exc):
-    if request.url.path.startswith("/api/ai/") and exc.status_code >= 500:
-        detail = ("تأخر رد المساعد. حاولي بعد قليل." if exc.status_code == 504
-                  else "تعذّر الحصول على رد من المساعد. حاولي بعد قليل.")
-        return JSONResponse(status_code=exc.status_code, content={"detail": detail}, headers=exc.headers)
-    return await http_exception_handler(request, exc)
+install_errors(app)
 
 
 @app.middleware("http")
 async def request_timing(request, call_next):
     started = perf_counter()
-    response = await call_next(request)
-    if request.url.path.startswith(("/api/auth", "/api/parents")):
+    try:
+        response = await call_next(request)
+    except Exception as exc:
+        # Keep unexpected failures inside the CORS and security middleware.
+        response = await app.exception_handlers[Exception](request, exc)
+    response.headers["X-Request-ID"] = trace(request)
+    if request.url.path.startswith("/api/"):
+        response.headers["X-API-Version"] = "1"
         elapsed_ms = (perf_counter() - started) * 1000
         response.headers["Server-Timing"] = f"app;dur={elapsed_ms:.1f}"
     return response
 
 
 install_security(app)
-app.include_router(recovery_router)
-install_platform(app)
-app.include_router(ai_router)
-app.include_router(daily_router)
-app.include_router(cms_router)
-app.include_router(lifecycle_router)
-app.include_router(grading_router)
-app.include_router(management_router)
-app.include_router(coverage_router)
-app.include_router(games_router)
-app.include_router(media_router)
-app.include_router(workshop_calendar_router)
-app.include_router(exams_router)
-app.include_router(auth_router)
-app.include_router(users_router)
-app.include_router(curriculum_router)
-app.include_router(family_router)
-app.include_router(studio_router)
-app.include_router(insights_router)
-app.include_router(learning_router)
-app.include_router(activities_router)
+mount_v1(app)
 
 
-@app.exception_handler(DomainError)
-async def domain_error_handler(_request, exc):
-    return JSONResponse(status_code=exc.status, content={"detail": str(exc)})
-
-
-@app.get("/")
+@app.get("/", tags=["Operations"])
 def root():
     return {
         "name": "WeMath API",
@@ -101,7 +57,7 @@ def root():
     }
 
 
-@app.get("/api/health")
+@app.get("/api/health", tags=["Operations"], response_model=Live, summary="Liveness without dependencies")
 def health_check():
     return {
         "success": True,
@@ -109,13 +65,13 @@ def health_check():
     }
 
 
-@app.get("/api/db-health")
-def database_health_check():
+@app.get("/api/db-health", tags=["Operations"], response_model=Health, summary="Database readiness")
+def database_health_check(request: Request):
     try:
         with engine.connect() as connection:
             connection.execute(text("SELECT 1"))
         return {"success": True}
     except Exception:
         return JSONResponse(status_code=503, content={
-            "success": False, "detail": "تعذر الاتصال بقاعدة البيانات. حاولي لاحقًا."
+            "success": False, "code": "unavailable", "request_id": trace(request), "detail": "تعذر الاتصال بقاعدة البيانات. حاولي لاحقًا."
         })

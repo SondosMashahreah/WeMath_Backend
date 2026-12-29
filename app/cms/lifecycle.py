@@ -1,7 +1,7 @@
 """Content version, release and export endpoints."""
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, AwareDatetime
 from sqlalchemy import select, func
 
@@ -66,9 +66,10 @@ def schedule(cid:int,data:Release,user=Depends(staff),db=Depends(get_db)):
     return {'ok':True}
 
 
-@router.get('/content/{cid}/word')
+@router.get('/content/{cid}/word', response_class=Response, responses={200: {'content': {
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document': {
+        'schema': {'type': 'string', 'format': 'binary'}}}}})
 def export_word(cid:int,version:int,answers:bool=False,user=Depends(staff),db=Depends(get_db)):
-    from fastapi.responses import Response
     from .paper_export import MIME, word
     row=service.content_access(db,user,cid)
     service.check_version(row,version)

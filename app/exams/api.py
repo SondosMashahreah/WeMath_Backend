@@ -1,3 +1,4 @@
+from app.core.uploads import chunks, binary_body
 from fastapi import Request
 from starlette.concurrency import run_in_threadpool
 from zipfile import BadZipFile, LargeZipFile
@@ -112,14 +113,15 @@ def archive_bank(item_id: int, data: Archive, user=Depends(staff), db: Session =
     return output(row)
 
 
-@router.post('/import-word')
+@router.post('/import-word', openapi_extra=binary_body(
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'Raw DOCX, maximum 10 MiB.'))
 async def import_word(workspace_id: int, module: Literal['quiz','worksheet','parent_quiz'],
                 request: Request, filename: str = Query(max_length=250), user=Depends(staff), db: Session = Depends(get_db)):
     service.workspace_access(db, user, workspace_id, module)
     if not filename.lower().endswith('.docx'):
         raise HTTPException(415, 'اختاري ملف Word بصيغة DOCX')
     data = bytearray()
-    async for chunk in request.stream():
+    async for chunk in chunks(request):
         if len(data)+len(chunk)>LIMIT:
             raise HTTPException(413, 'حجم ملف Word يتجاوز 10 ميغابايت')
         data.extend(chunk)

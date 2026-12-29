@@ -1,5 +1,7 @@
 """Only the API talks to the private bucket. Existing inline bytes remain readable."""
 import re
+from random import uniform
+from time import sleep
 from uuid import UUID
 import httpx
 from fastapi import HTTPException
@@ -14,15 +16,27 @@ def request(method, path, **kwargs):
             re.fullmatch('[a-zA-Z0-9_-]+', bucket) and key.startswith('sb_secret_')):
         raise HTTPException(503, 'راجع إعدادات التخزين الخاصة بالخادم')
     headers = {'apikey': key, **kwargs.pop('headers', {})}
-    try:
-        response = httpx.request(method, url + '/storage/v1/' + path, headers=headers,
-                                 timeout=60, follow_redirects=False, **kwargs)
-        response.raise_for_status()
-        return response
-    except httpx.HTTPError as error:
-        if isinstance(error, httpx.HTTPStatusError) and error.response.status_code == 413:
-            raise HTTPException(413, 'تجاوز الملف الحد المسموح به في Supabase') from None
-        raise HTTPException(503, 'تعذّر الوصول إلى مساحة الملفات الخاصة') from None
+    # One retry for transient read failures only. Uploads may already have committed.
+    for attempt in range(2):
+        try:
+            response = httpx.request(method, url + '/storage/v1/' + path, headers=headers,
+                                     timeout=httpx.Timeout(60, connect=5, pool=5),
+                                     follow_redirects=False, **kwargs)
+            response.raise_for_status()
+            return response
+        except httpx.HTTPError as error:
+            status = error.response.status_code if isinstance(error, httpx.HTTPStatusError) else None
+            if status == 413:
+                raise HTTPException(413, 'تجاوز الملف الحد المسموح به في Supabase') from None
+            transient = isinstance(error, (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadError))
+            if not attempt and method == 'GET' and (transient or status in (502, 503, 504)):
+                if status and 'retry-after' in error.response.headers:
+                    raise HTTPException(503, 'خدمة الملفات مشغولة. حاولي لاحقًا.') from None
+                sleep(uniform(0.1, 0.3))
+                continue
+            if isinstance(error, httpx.TimeoutException) or status == 504:
+                raise HTTPException(504, 'انتهت مهلة الاتصال بخدمة الملفات') from None
+            raise HTTPException(503, 'تعذّر الوصول إلى مساحة الملفات الخاصة') from None
 
 
 def object_key(asset):
@@ -31,7 +45,11 @@ def object_key(asset):
 
 def store(asset, content):
     bucket = settings.SUPABASE_BUCKET
-    if request('GET', 'bucket/' + bucket).json().get('public') is not False:
+    try:
+        metadata = request('GET', 'bucket/' + bucket).json()
+    except ValueError:
+        raise HTTPException(502, 'استجابة التخزين غير صالحة') from None
+    if not isinstance(metadata, dict) or metadata.get('public') is not False:
         raise HTTPException(503, 'يجب أن تكون حاوية الملفات خاصة')
     request('POST', f'object/{bucket}/{object_key(asset)}',
             headers={'Content-Type': asset.mime, 'x-upsert': 'false'}, content=content)

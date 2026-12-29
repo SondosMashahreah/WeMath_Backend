@@ -1,3 +1,4 @@
+from app.schemas.api import AccountView
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
@@ -63,7 +64,7 @@ class LoginRequest(BaseModel):
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
-    user: dict | None = None
+    user: AccountView | None = None
 
 
 class ChildCreateRequest(RegisterRequest):
@@ -71,6 +72,7 @@ class ChildCreateRequest(RegisterRequest):
 
 
 class PasswordResetRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     password: str = Field(min_length=8, max_length=128)
 
 

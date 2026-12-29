@@ -1,3 +1,4 @@
+from app.schemas.api import AccountView
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import update
@@ -21,7 +22,7 @@ def token_for(user, db=None):
     return TokenResponse(access_token=create_access_token(str(user.id), user.token_version), user=user_payload(db, user) if db else None)
 
 
-@router.post("/register", status_code=201)
+@router.post("/register", status_code=201, response_model=TokenResponse)
 def register(data: RegisterRequest, db: Session = Depends(get_db)):
     try:
         user = create_account(db, data)
@@ -52,14 +53,18 @@ def swagger_login(form_data: OAuth2PasswordRequestForm = Depends(), db: Session 
     return login(LoginRequest(username=form_data.username, password=form_data.password), db)
 
 
-@router.get("/me")
+@router.get("/me", response_model=AccountView)
 def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     return user_payload(db, user)
 
 
-@router.patch("/me/profile")
+@router.patch("/me/profile", response_model=AccountView)
 def complete_legacy_profile(data: StudentDetails, user: User = Depends(require_roles("student")), db: Session = Depends(get_db)):
-    profile = db.get(StudentProfile, user.id)
+    version = user.token_version
+    db.refresh(user, with_for_update=True)
+    if not user.is_active or user.token_version != version:
+        raise HTTPException(401, "انتهت الجلسة")
+    profile = db.get(StudentProfile, user.id, populate_existing=True)
     if profile and profile.grade is not None:
         raise HTTPException(409, "الصف محفوظ مسبقًا؛ يمكن لولي الأمر تعديل بيانات الطالب")
     if profile is None:

@@ -1,4 +1,5 @@
 """Types and stable revision identifiers shared by activity readers and writers."""
+from datetime import datetime
 import hashlib
 import json
 from typing import Literal
@@ -51,3 +52,27 @@ class Save(Strict):
         except ValueError:raise ValueError('قيم حفظ غير صالحة') from None
         if len(encoded.encode())>4*1024*1024:raise ValueError('تجاوز حجم الإجابات ٤ ميغابايت')
         return value
+
+
+class AttemptView(BaseModel):
+    id: str
+    lesson_id: str
+    activity: str
+    resource_key: str
+    content_revision: str
+    title: str
+    status: str
+    version: int
+    checkpoint: dict
+    active_seconds: int
+    hints_used: int
+    interactions: int
+    result: dict | None
+    last_write_key: str | None
+    started_at: datetime
+    updated_at: datetime
+    completed_at: datetime | None
+    server_now: datetime
+    deadline: datetime | None
+    percent: int = Field(ge=0, le=100)
+    content_changed: bool | None = None

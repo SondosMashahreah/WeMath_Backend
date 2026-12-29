@@ -2,7 +2,6 @@ from typing import Literal
 from datetime import date
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query
-from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import require_roles
@@ -119,9 +118,6 @@ def archive(document_id: int, data: ArchiveWrite, user=Depends(auth.teacher_requ
 
 
 def install_platform(app):
-    async def handle_platform_error(request, exc):
-        return JSONResponse(status_code=exc.status, content={"detail": exc.message})
-    app.add_exception_handler(PlatformError, handle_platform_error)
     app.include_router(router)
 
 

@@ -16,7 +16,7 @@ from app.db.database import get_db
 from app.models import User
 from app.services.auth_service import get_user_roles
 
-router = APIRouter()
+router = APIRouter(tags=["Account recovery"])
 ELIGIBLE = {"student", "teacher", "parent"}
 TTL = 600
 
