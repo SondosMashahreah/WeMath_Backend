@@ -16,7 +16,8 @@ from sqlalchemy import and_, case, func, or_, select, text
 
 from app.core.config import settings
 from app.db.database import get_db
-from . import service
+from . import service, antivirus
+from .upload_policy import check_name
 from .dependencies import staff
 from .catalog import MODULES
 from .models import MediaAsset as Asset
@@ -160,6 +161,9 @@ def expected(a, n):
 @storage_errors
 def start(body: Start, user=Depends(staff), db=Depends(get_db)):
     guard(db, user, body.workspace_id, body.module)
+    check_name(body.filename)
+    if settings.MEDIA_SCAN_REQUIRED and body.size > settings.CLAMD_MAX_BYTES:
+        raise HTTPException(413, 'حجم الفيديو أكبر من حد الفحص الأمني.')
     filename = body.filename.replace('\\','/').split('/')[-1]
     if not filename.lower().endswith('.'+body.mime.split('/')[1]):
         raise HTTPException(422, 'اختاري فيديو MP4 أو WebM بالامتداد الصحيح')
@@ -243,6 +247,12 @@ def complete(uid: str, user=Depends(staff), db=Depends(get_db)):
         db.delete(a)
         db.commit()
         raise HTTPException(415, 'تعذر التحقق من الفيديو. استخدمي MP4 أو WebM صالحًا.') from None
+    if settings.MEDIA_SCAN_REQUIRED:
+        stream = s3.get_object(**obj(a))['Body']
+        try:
+            antivirus.scan(stream.iter_chunks(chunk_size=antivirus.CHUNK), a.size)
+        finally:
+            stream.close()
     a.kind, a.data = 'video', MARKER
     service.audit(db, user, 'media.upload', a.id)
     response = result(a)
@@ -263,7 +273,7 @@ def cancel(uid: str, user=Depends(staff), db=Depends(get_db)):
 
 @storage_errors
 def playback(a, request):
-    url = client().generate_presigned_url('get_object', Params=obj(a), ExpiresIn=14400)
+    url = client().generate_presigned_url('get_object', Params=obj(a), ExpiresIn=settings.R2_PLAYBACK_SECONDS)
     headers = {'Cache-Control':'private, no-store', 'Referrer-Policy':'no-referrer'}
     if request.headers.get('x-wemath-preview') == 'url' and request.url.path.startswith('/api/cms/media/'):
         return JSONResponse({'url':url}, headers=headers)

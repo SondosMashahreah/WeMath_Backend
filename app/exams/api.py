@@ -1,3 +1,5 @@
+from app.cms.antivirus import scan_bytes
+from app.cms.upload_policy import check_name
 from app.core.uploads import chunks, binary_body
 from fastapi import Request
 from starlette.concurrency import run_in_threadpool
@@ -118,6 +120,7 @@ def archive_bank(item_id: int, data: Archive, user=Depends(staff), db: Session =
 async def import_word(workspace_id: int, module: Literal['quiz','worksheet','parent_quiz'],
                 request: Request, filename: str = Query(max_length=250), user=Depends(staff), db: Session = Depends(get_db)):
     service.workspace_access(db, user, workspace_id, module)
+    check_name(filename)
     if not filename.lower().endswith('.docx'):
         raise HTTPException(415, 'اختاري ملف Word بصيغة DOCX')
     data = bytearray()
@@ -126,6 +129,7 @@ async def import_word(workspace_id: int, module: Literal['quiz','worksheet','par
             raise HTTPException(413, 'حجم ملف Word يتجاوز 10 ميغابايت')
         data.extend(chunk)
     try:
+        await run_in_threadpool(scan_bytes, data)
         return await run_in_threadpool(parse_docx, data)
     except (ValueError, KeyError, OSError, RuntimeError, EOFError, BadZipFile, ParseError, LargeZipFile, ZlibError):
         raise HTTPException(422, 'تعذّرت قراءة الأسئلة. استخدمي DOCX غير مشفّر بأسئلة مرقمة، وراجعي طول النص وعدد الخيارات والجداول.') from None

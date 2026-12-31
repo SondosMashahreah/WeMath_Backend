@@ -6,6 +6,7 @@ import re
 import zipfile
 from xml.etree import ElementTree as ET
 
+from app.cms.upload_policy import office_members_allowed
 from .schemas import DraftQuestion
 
 LIMIT = 10 * 1024 * 1024
@@ -246,7 +247,7 @@ def parse_docx(data):
     warnings = set()
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         files = z.infolist()
-        if len(files)>1000 or sum(f.file_size for f in files)>32*1024*1024 or any(
+        if len(files)>1000 or not office_members_allowed(z) or sum(f.file_size for f in files)>32*1024*1024 or any(
                 f.flag_bits & 1 or f.filename.lower().endswith('vbaproject.bin')
                 or (f.filename.endswith('.xml') and f.file_size>3000000) for f in files):
             raise ValueError
