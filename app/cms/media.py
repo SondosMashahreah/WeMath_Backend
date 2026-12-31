@@ -5,7 +5,7 @@ from zipfile import ZipFile, BadZipFile
 from urllib.parse import quote
 from starlette.concurrency import run_in_threadpool
 from app.auth.dependencies import require_roles
-from . import storage, r2_video
+from . import storage, r2_video, antivirus
 from .catalog import MODULES, PARENT_MODULES, TEACHER_LIBRARY
 from .models import Content
 import re
@@ -76,6 +76,8 @@ def identify(data, filename=''):
             source = data.decode('utf-8-sig')
         except UnicodeDecodeError:
             raise HTTPException(422, 'احفظ ملف HTML بترميز UTF-8') from None
+        if data.startswith((b'%PDF-', b'PK\x03\x04', b'GIF87a', b'GIF89a')):
+            raise HTTPException(415, 'محتوى الملف لا يطابق HTML')
         if '\x00' in source or not re.search(r'<(?:html|head|body|main|section|div|p|h[1-6]|article|canvas|svg|script|img|button)\b[^>]*>', source, re.I):
             raise HTTPException(422, 'اختر ملف HTML يحتوي على عناصر الصفحة')
         # Serve as inert bytes. Only the isolated frontend player runs the document.
@@ -135,11 +137,18 @@ async def upload(request: Request, workspace_id: int, module: str, filename: str
     html = filename.lower().endswith(('.html', '.htm'))
     if html and module not in HTML_MODULES:
         raise HTTPException(422, 'هذا القسم لا يدعم ملفات HTML')
+    ext = filename.rsplit('.',1)[-1].lower()
+    limit = MAX_HTML if html else MAX_IMAGE if ext in {'png','jpg','jpeg','webp'} else (
+        25*1024*1024 if ext in OFFICE or (ext == 'pdf' and module not in TEACHER_LIBRARY) else MAX_VIDEO)
+    if settings.MEDIA_SCAN_REQUIRED:
+        limit = min(limit, settings.CLAMD_MAX_BYTES)
+    length = request.headers.get('content-length', '')
+    if length.isascii() and length.isdigit() and (len(length)>16 or int(length)>limit):
+        raise HTTPException(413, f'يتجاوز حجم الملف الحد المسموح ({limit/1048576:g} MiB)')
     content = bytearray()
     async for chunk in chunks(request):
-        if html and len(content) + len(chunk) > MAX_HTML:
-            raise HTTPException(413, 'حد ملف HTML هو 10 ميغابايت')
-        if len(content) + len(chunk) > MAX_VIDEO: raise HTTPException(413, 'الحد الأقصى للفيديو 64 ميغابايت والصورة 8 ميغابايت')
+        if len(content) + len(chunk) > limit:
+            raise HTTPException(413, f'يتجاوز حجم الملف الحد المسموح ({limit/1048576:g} MiB)')
         content.extend(chunk)
     return await run_in_threadpool(save_upload, db, user, workspace_id, module, filename, content)
 
@@ -158,6 +167,7 @@ def save_upload(db, user, workspace_id, module, filename, content):
     if module == 'film' and kind != 'video': raise HTTPException(422, 'اختر ملف فيديو')
     if module == 'worksheet' and kind == 'video': raise HTTPException(422, 'اختر صورة أو مستندًا')
     if kind == 'image' and len(content) > MAX_IMAGE: raise HTTPException(413, 'الحد الأقصى للصورة 8 ميغابايت')
+    antivirus.scan_bytes(content)
     # Serialize quota checks per workspace; uploaded files remain private until publication.
     db.scalar(select(Workspace).where(Workspace.id == workspace_id).with_for_update())
     used = db.scalar(select(func.coalesce(func.sum(MediaAsset.size), 0)).where(MediaAsset.workspace_id == workspace_id, ~r2_video.in_r2()))
@@ -187,13 +197,15 @@ def media_response(asset, request):
     headers = {'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'"}
     if asset.kind == 'html':
         headers['Content-Disposition'] = 'attachment; filename=lesson.txt'
+        headers['Content-Security-Policy'] = "sandbox; default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+        headers['Referrer-Policy'] = 'no-referrer'
     if asset.kind == 'document':
         name = asset.filename.rsplit('.', 1)[0] + '.pdf' if asset.mime == 'application/pdf' else asset.filename
         headers['Content-Disposition'] = "attachment; filename*=UTF-8''" + quote(name, safe='')
     range_value = request.headers.get('range')
     if range_value:
         match = re.fullmatch(r'bytes=(\d*)-(\d*)', range_value)
-        if not match or not any(match.groups()): return Response(status_code=416, headers={**headers, 'Content-Range': f'bytes */{size}'})
+        if not match or not any(match.groups()) or any(len(x)>18 for x in match.groups()): return Response(status_code=416, headers={**headers, 'Content-Range': f'bytes */{size}'})
         left, right = match.groups()
         if left: start, end = int(left), min(int(right), size - 1) if right else size - 1
         else: start = max(0, size - int(right))
@@ -202,7 +214,7 @@ def media_response(asset, request):
         headers['Content-Range'] = f'bytes {start}-{end}/{size}'
     headers['Content-Length'] = str(end - start + 1)
     reader = read_teacher_file if asset.module in TEACHER_LIBRARY and asset.data == TEACHER_MARKER else storage.read
-    return Response(content=reader(asset, start, end), status_code=status, media_type=asset.mime, headers=headers)
+    return Response(content=reader(asset, start, end), status_code=status, media_type='application/octet-stream' if asset.kind=='html' else asset.mime, headers=headers)
 
 
 @router.get('/api/cms/media/{asset_id}', responses=MEDIA_RESPONSES)

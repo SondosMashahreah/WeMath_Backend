@@ -1,0 +1,14 @@
+**
+!requirements.txt
+!app/
+!app/**
+!alembic/
+!alembic/**
+!alembic.ini
+!ops/
+!ops/**
+**/__pycache__/
+**/.env*
+**/*.pem
+**/*.key
+**/*.dump

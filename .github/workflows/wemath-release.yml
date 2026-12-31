@@ -1,0 +1,64 @@
+name: WeMath release
+on:
+  push:
+    branches: [main, staging]
+  pull_request:
+    branches: [main, staging]
+  workflow_dispatch:
+  schedule:
+    - cron: '23 4 * * 2'
+permissions:
+  contents: read
+jobs:
+  ci:
+    name: backend-ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: "3.12"
+      - run: |
+          python -m pip install -r requirements-dev.txt -c ops/runtime.lock
+          python -m pip check
+          python -m pip install ruff==0.17.8 pip-audit==2.10.1
+      - run: python -m ruff check --select E9,F63,F7,F82 app tests scripts ops
+      - run: python -m pytest -q tests
+      - name: PostgreSQL migration and recovery
+        run: |
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          python -m scripts.qa_postgres
+      - run: python -m ops.audit
+        env:
+          WM_ACCEPT_PILLOW_137940: ${{ vars.WM_ACCEPT_PILLOW_137940 }}
+      - name: Build and import production image
+        run: |
+          docker build -t wemath:test .
+          docker run --rm -e DATABASE_URL=sqlite:// -e JWT_SECRET_KEY="$(openssl rand -hex 32)" wemath:test python -c "from app.main import app; assert not app.debug"
+  deploy:
+    needs: ci
+    if: >-
+      vars.DEPLOY_ENABLED == 'true' &&
+      ((github.ref == 'refs/heads/staging' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
+       (github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'))
+    environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+    concurrency:
+      group: render-${{ github.ref_name }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Reject outdated runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
+      - run: python3 ops/release.py api --deploy
+        env:
+          SERVICE_URL: ${{ vars.SERVICE_URL }}
+          RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}

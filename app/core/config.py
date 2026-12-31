@@ -7,6 +7,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
+    MEDIA_SCAN_REQUIRED: bool = False
+    CLAMD_HOST: str = "127.0.0.1"
+    CLAMD_PORT: int = Field(default=3310, ge=1, le=65535)
+    CLAMD_TIMEOUT: int = Field(default=60, ge=5, le=600)
+    CLAMD_MAX_BYTES: int = Field(default=25*1024*1024, ge=1, le=2_000_000_000)
+    R2_PLAYBACK_SECONDS: int = Field(default=14400, ge=60, le=14400)
     R2_ACCOUNT_ID: str = ""
     R2_ACCESS_KEY_ID: str = Field(default="", repr=False)
     R2_SECRET_ACCESS_KEY: str = Field(default="", repr=False)

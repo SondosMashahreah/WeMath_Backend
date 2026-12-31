@@ -21,3 +21,12 @@ __pycache__/
 
 .DS_Store
 Thumbs.db
+
+# Local credentials and private backups
+.env
+.env.*
+*.dump
+*.dump.age
+*.age
+*.pem
+*.key

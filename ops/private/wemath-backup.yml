@@ -1,0 +1,42 @@
+name: Encrypted database backup
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '13 1 * * *'
+permissions:
+  contents: read
+jobs:
+  backup:
+    if: github.event.repository.private == true && github.ref == 'refs/heads/main' && vars.BACKUPS_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - run: sudo apt-get update -qq && sudo apt-get install -y age && docker pull postgres:17
+      - name: Dump only application schemas, inspect and encrypt
+        shell: bash
+        env:
+          PGHOST: ${{ secrets.PGHOST }}
+          PGUSER: ${{ secrets.PGUSER }}
+          PGPASSWORD: ${{ secrets.PGPASSWORD }}
+          AGE_RECIPIENT: ${{ vars.AGE_RECIPIENT }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$AGE_RECIPIENT" =~ ^age1[a-z0-9]{58}$ ]]
+          test -n "$PGHOST" && test -n "$PGUSER" && test -n "$PGPASSWORD" || exit 1
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          cd "$tmp"
+          docker run --rm -e PGHOST -e PGUSER -e PGPASSWORD -e PGSSLMODE=require -e PGCONNECT_TIMEOUT=20 postgres:17 pg_dump -w -p 5432 -d postgres --strict-names --schema=public --schema=wemath_curriculum --no-owner --no-acl -Fc > wemath.dump
+          docker run --rm -i postgres:17 pg_restore --list < wemath.dump > toc
+          grep -q 'TABLE DATA public alembic_version ' toc
+          grep -q 'TABLE DATA wemath_curriculum ' toc
+          sha256sum wemath.dump > wemath.sha256
+          tar -cf - wemath.dump wemath.sha256 | age -r "$AGE_RECIPIENT" -o "$RUNNER_TEMP/wemath.tar.age"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: wemath-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/wemath.tar.age
+          retention-days: 14
+          if-no-files-found: error
+          compression-level: 0

@@ -1,7 +1,7 @@
 import os
 from datetime import date
 # Always isolate pytest from shell credentials and the local .env.
-os.environ.update(DATABASE_URL="sqlite://", JWT_SECRET_KEY="local-test-key-at-least-32-characters",
+os.environ.update(MEDIA_SCAN_REQUIRED="false", DATABASE_URL="sqlite://", JWT_SECRET_KEY="local-test-key-at-least-32-characters",
                   RENDER="false", FRONTEND_URL="http://localhost:5173", CMS_STORAGE="database",
                   SMTP_HOST="127.0.0.1", SUPABASE_SECRET_KEY="", R2_ACCESS_KEY_ID="",
                   R2_SECRET_ACCESS_KEY="", OPENAI_API_KEY="", N8N_WEBHOOK_URL="")
