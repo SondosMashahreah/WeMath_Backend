@@ -1,3 +1,5 @@
+import os
+import re
 from time import perf_counter
 
 from fastapi import Depends, FastAPI, Request
@@ -15,6 +17,7 @@ from app.db.database import engine
 
 
 app = FastAPI(
+    debug=False,
     lifespan=lifespan,
     dependencies=[Depends(request_budget)],
     openapi_url=None if settings.production else "/openapi.json",
@@ -37,6 +40,9 @@ async def request_timing(request, call_next):
     except Exception as exc:
         # Keep unexpected failures inside the CORS and security middleware.
         response = await app.exception_handlers[Exception](request, exc)
+    revision = os.getenv("RENDER_GIT_COMMIT") or os.getenv("WM_RELEASE_SHA", "")
+    if request.url.path == "/api/health" and re.fullmatch(r"[0-9a-f]{40}", revision):
+        response.headers["X-WeMath-Revision"] = revision
     response.headers["X-Request-ID"] = trace(request)
     if request.url.path.startswith("/api/"):
         response.headers["X-API-Version"] = "1"
