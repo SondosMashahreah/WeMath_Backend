@@ -10,6 +10,11 @@ from app.db.base import Base
 
 import app.models
 import app.platform.models
+import app.cms.history
+import app.cms.coverage
+import app.auth.limits
+import app.auth.recovery
+import app.daily.models
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
@@ -26,6 +31,12 @@ if config.config_file_name is not None:
 # from myapp import mymodel
 # target_metadata = mymodel.Base.metadata
 target_metadata = Base.metadata
+
+
+def include_object(obj, name, type_, reflected, compare_to):
+    # Unmapped legacy tables (e.g. community data), columns and hand-written
+    # indexes must not become DROP candidates in generated revisions.
+    return not (reflected and compare_to is None)
 
 # other values from the config, defined by the needs of env.py,
 # can be acquired:
@@ -72,7 +83,8 @@ def run_migrations_online() -> None:
 
     with connectable.connect() as connection:
         context.configure(
-            connection=connection, target_metadata=target_metadata
+            connection=connection, target_metadata=target_metadata,
+            include_object=include_object, include_schemas=True
         )
 
         with context.begin_transaction():

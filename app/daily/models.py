@@ -15,6 +15,7 @@ class Challenge(Base):
 class Attempt(Base):
     __tablename__ = "daily_attempts"
     __table_args__ = (
+        CheckConstraint("earned >= 0 AND (choice IS NULL OR choice BETWEEN 0 AND 3)", name="ck_wm_daily_points"),
         ForeignKeyConstraint(["grade", "day"], ["daily_challenges.grade", "daily_challenges.day"]),
         Index("ix_daily_grade_day", "grade", "day"),
     )

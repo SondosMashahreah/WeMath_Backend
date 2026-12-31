@@ -1,12 +1,14 @@
 from datetime import datetime
-from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String, UniqueConstraint, func
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, JSON, String, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base
 
 
 class ActivityAttempt(Base):
     __tablename__ = 'activity_attempts'
-    __table_args__ = (UniqueConstraint('student_id', 'request_key', name='uq_activity_start_request'),)
+    __table_args__ = (UniqueConstraint('student_id', 'request_key', name='uq_activity_start_request'),
+                      CheckConstraint("version >= 1 AND active_seconds >= 0 AND hints_used >= 0 AND interactions >= 0",
+                                      name="ck_wm_attempt_counts"))
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     student_id: Mapped[int] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), index=True)
     lesson_id: Mapped[str] = mapped_column(ForeignKey('wemath_curriculum.lessons.id', ondelete='CASCADE'), index=True)
@@ -31,5 +33,7 @@ class ActivityAttempt(Base):
 
 class TimedAttempt(Base):
     __tablename__ = "cms_attempt_deadlines"
-    attempt: Mapped[str] = mapped_column(String(36), primary_key=True)
+    attempt: Mapped[str] = mapped_column(String(36), ForeignKey(
+        "activity_attempts.id", ondelete="CASCADE", deferrable=True, initially="DEFERRED"
+    ), primary_key=True)
     due: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)

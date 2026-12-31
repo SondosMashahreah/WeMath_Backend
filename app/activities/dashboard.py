@@ -20,7 +20,7 @@ def student_dashboard(db, student_id):
         dashboard_data['assignments_available'] = bool(db.scalar(
             select(Recipient.task).join(Task, Task.id == Recipient.task)
             .join(Classroom, Classroom.id == Task.room)
-            .where(Recipient.learner == student_id, Task.cancelled.is_(False),
+            .where(Recipient.learner == student_id, Recipient.revoked_at.is_(None), Task.cancelled.is_(False),
                    Classroom.archived.is_(False), Classroom.book_id.in_(
                        [u['book_id'] for u in dashboard_data['units']])).limit(1)))
     return dashboard_data

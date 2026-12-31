@@ -150,7 +150,7 @@ def teacher_feed(db, viewer, read=None):
     tasks = list(db.scalars(select(Task).where(Task.room.in_(rooms),Task.cancelled.is_(False)).order_by(Task.due)))
     items = published(db,list({t.lesson for t in tasks})) if tasks else {}
     recipients = defaultdict(list)
-    for r in db.scalars(select(Recipient).where(Recipient.task.in_([t.id for t in tasks]))):
+    for r in db.scalars(select(Recipient).where(Recipient.revoked_at.is_(None), Recipient.task.in_([t.id for t in tasks]))):
         recipients[r.task].append(r)
     for task in tasks:
         target = '/teachers/classes/'+str(task.room)

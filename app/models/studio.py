@@ -43,5 +43,6 @@ class Recipient(Base):
     __tablename__ = 'studio_recipients'
     task: Mapped[int] = mapped_column(ForeignKey('studio_tasks.id'), primary_key=True)
     learner: Mapped[int] = mapped_column(ForeignKey('users.id'), primary_key=True, index=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     submitted: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     result: Mapped[dict | None] = mapped_column(JSON)

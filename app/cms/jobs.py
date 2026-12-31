@@ -6,12 +6,13 @@ from fastapi import HTTPException
 from sqlalchemy import select, func
 
 import time
-from app.auth.limits import RequestWindow, purge_windows
+from app.auth.limits import purge_windows
 from app.auth.recovery import Recovery
 from app.activities.contracts import Save
 from app.activities.attempts import save, StaleAttempt
 from app.domain.learning import DomainError
 from app.db.database import get_db, SessionLocal, engine
+from sqlalchemy import inspect
 from app.models import User
 from app.models.activity import ActivityAttempt as Attempt, TimedAttempt
 from .models import Content
@@ -95,10 +96,15 @@ async def lifespan(app):
     if get_db in app.dependency_overrides:
         yield
         return
-    tables = [RequestWindow.__table__, Recovery.__table__]
-    RequestWindow.metadata.create_all(engine, tables=tables, checkfirst=True)
-    Revision.__table__.create(engine,checkfirst=True)
-    TimedAttempt.__table__.create(engine,checkfirst=True)
+    # Alembic owns DDL. Runtime connections need no CREATE permission.
+    with engine.connect() as connection:
+        schema = inspect(connection)
+        required = {"security_windows", "security_recovery", "cms_history_v1",
+                    "cms_attempt_deadlines", "studio_recipients"}
+        if not required.issubset(schema.get_table_names()) or not any(
+            c["name"] == "revoked_at" for c in schema.get_columns("studio_recipients")
+        ):
+            raise RuntimeError("Database upgrade required: python -m alembic upgrade head")
     job=asyncio.create_task(worker())
     try:
         yield

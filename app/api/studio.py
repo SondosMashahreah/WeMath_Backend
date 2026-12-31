@@ -6,7 +6,7 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select, inspect, delete
+from sqlalchemy import select, inspect, delete, update
 from app.cms.service import audit
 from app.db.database import get_db
 from app.platform.auth import teacher_required
@@ -163,7 +163,7 @@ def detail(key:int,user=teacher,db=database):
     reports=[]
     goals=defaultdict(lambda:dict(total=0,submitted=0,points=0,maximum=0))
     targets=defaultdict(list)
-    for rec in db.scalars(select(Recipient).join(Task).where(Task.room==key)):
+    for rec in db.scalars(select(Recipient).join(Task).where(Task.room==key, Recipient.revoked_at.is_(None))):
         if rec.learner in members and members[rec.learner]['approved']:
             targets[rec.task].append(rec)
     for task in db.scalars(select(Task).where(Task.room==key).order_by(Task.id.desc())):
@@ -196,7 +196,11 @@ def preview(key:int,lesson:str,activity:Activity,resource_key:str,revision:str,u
 
 def remove(db,member):
     tasks=select(Task.id).where(Task.room==member.room)
-    db.execute(delete(Recipient).where(Recipient.learner==member.learner,Recipient.task.in_(tasks)))
+    # Retain the submission privately. Joining the class again must not reactivate it.
+    db.execute(update(Recipient).where(
+        Recipient.learner == member.learner, Recipient.task.in_(tasks),
+        Recipient.revoked_at.is_(None),
+    ).values(revoked_at=datetime.now(timezone.utc)).execution_options(synchronize_session="fetch"))
     db.delete(member)
 
 
@@ -306,7 +310,7 @@ def learner_view(db,uid,can_submit):
             continue
         rows=db.execute(select(Task,Recipient,CurriculumLesson).join(Recipient,Recipient.task==Task.id)
             .join(CurriculumLesson,CurriculumLesson.id==Task.lesson)
-            .where(Task.room==room.id,Recipient.learner==uid,Task.cancelled.is_(False))).all()
+            .where(Task.room==room.id,Recipient.learner==uid,Recipient.revoked_at.is_(None),Task.cancelled.is_(False))).all()
         items=published(db,[t.lesson for t,r,l in rows]) if rows else {}
         for t,r,l in rows:
             info=task_info(t,items)
@@ -337,7 +341,9 @@ def submit(task_id:int,data:Send,user=student,db=database):
     room_id=require(db.scalar(select(Task.room).where(Task.id==task_id)))
     room=room_for(db,room_id)
     task=db.get(Task,task_id)
-    rec=require(db.get(Recipient,(task.id,user.id)))
+    rec=require(db.scalar(select(Recipient).where(
+        Recipient.task == task.id, Recipient.learner == user.id, Recipient.revoked_at.is_(None)
+    ).with_for_update()))
     member=require(db.get(Member,(room_id,user.id)))
     require(member.approved and eligible(db.get(StudentProfile,user.id),db.get(CurriculumBook,room.book_id)))
     require(not room.archived and task_info(task,published(db,[task.lesson]))['available'],'الواجب غير متاح',409)

@@ -5,7 +5,7 @@ import time
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import Column, Integer, String, select
+from sqlalchemy import ForeignKey, Column, Integer, String, select
 
 from app.auth.limits import consume
 from app.auth.password import hash_password, verify_password
@@ -23,9 +23,9 @@ TTL = 600
 
 class Recovery(Base):
     __tablename__ = "security_recovery"
-    user_id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, autoincrement=False)
     digest = Column(String(64), unique=True, nullable=False)
-    until = Column(Integer, nullable=False)
+    until = Column(Integer, nullable=False, index=True)
     version = Column(Integer, nullable=False)
 
 

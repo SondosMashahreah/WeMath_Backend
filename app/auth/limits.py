@@ -4,7 +4,7 @@ import hmac
 import time
 
 from fastapi import Depends, HTTPException, Request
-from sqlalchemy import Column, Integer, String, delete
+from sqlalchemy import CheckConstraint, Column, Integer, String, delete
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
@@ -15,6 +15,7 @@ from app.db.database import get_db
 
 class RequestWindow(Base):
     __tablename__ = "security_windows"
+    __table_args__ = (CheckConstraint("hits > 0", name="ck_wm_window_hits"),)
     key = Column(String(64), primary_key=True)
     until = Column(Integer, index=True, nullable=False)
     hits = Column(Integer, nullable=False)
