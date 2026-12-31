@@ -12,7 +12,7 @@ def linked(client, parent, username):
 
 
 def test_report_is_private_scoped_and_read_only(client):
-    admin, content, learner = fixture(client)
+    admin, content, learner = fixture(client, 'activity')
     parent = account(client, 'guardian')
     other = account(client, 'outsider')
     url = linked(client, parent, 'learner')
@@ -23,7 +23,7 @@ def test_report_is_private_scoped_and_read_only(client):
     assert client.get(url, headers=other).status_code == 404
     assert client.get(url+'?view=summary', headers=other).status_code == 404
     assert client.get(url, headers=parent).json()['last'] is None
-    row = start(client, learner, content['id']).json()
+    row = start(client, learner, content['id'],activity='activity').json()
     save(client, learner, row, complete=True, checkpoint={'answers':{'0':1},'secret':'private'})
     r = client.get(url, headers=parent)
     assert r.status_code == 200, r.text
@@ -36,14 +36,18 @@ def test_report_is_private_scoped_and_read_only(client):
     assert client.get(sibling,headers=parent).json()['history'] == []
     short = client.get(url+'?view=summary',headers=parent).json()
     assert short['completed'] == 1 and 'units' not in short
-    retry = start(client,learner,content['id'],restart=True).json()
+    retry = start(client,learner,content['id'],activity='activity',restart=True).json()
     assert client.get(url,headers=parent).json()['last']['kind'] == 'retry'
     save(client,learner,retry,complete=True)
     data = client.get(url,headers=parent).json()
     assert data['review'] == [] and data['successful'][0]['score'] == 3
+    assert [entry['score'] for entry in data['history'] if entry['kind'] == 'finish'] == [3, 0]
     assert data['completed'] == 1 and data['periods']['30']['current']['completions'] == 2
     assert state(client,admin,content,'archived').status_code == 200
-    assert client.get(url,headers=parent).json()['history'] == []
+    archived = client.get(url, headers=parent).json()
+    assert archived['review'] == archived['successful'] == []
+    assert [event['kind'] for event in archived['history']] == ['lesson']
+    assert 'resource_key' not in archived['history'][0]
 
 
 def test_local_days_and_equal_windows():

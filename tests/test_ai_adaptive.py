@@ -27,7 +27,7 @@ def test_adaptive_private_plan_recalculates_after_completion(client, provider):
         db.get(LessonProgress,(sid,"lesson1-2")).status="completed"
         db.commit()
     refreshed = send(client,"student",auth,"جدد الخطة 10 دقائق",STUDENT).json()
-    assert all(s["kind"]=="refresh" for s in refreshed["study_plan"]["steps"])
+    assert {s["kind"] for s in refreshed["study_plan"]["steps"]} == {"resume", "refresh"}
     assert not provider
 
 

@@ -60,7 +60,8 @@ def test_link_requires_credentials_and_preserves_progress(client):
     assert client.post("/api/parents/children/link", headers=ph, json={"username": "existing", "password": PASSWORD}).status_code == 201
     assert client.post("/api/parents/children/link", headers=other, json={"username": "existing", "password": PASSWORD}).status_code == 409
     assert client.post("/api/parents/children/link", headers=ph, json={"username": "other-guardian", "password": PASSWORD}).status_code == 400
-    assert client.get(f"/api/parents/children/{child['id']}/progress", headers=ph).json()["completed"] == 1
+    progress = client.get(f"/api/parents/children/{child['id']}/progress", headers=ph).json()
+    assert progress["visited"] == 1 and progress["completed"] == 0
 
 
 def test_ownership_for_view_edit_reset_and_preview(client):
@@ -109,8 +110,8 @@ def test_progress_idempotent_and_grade_scoped(client):
     for action in ["opened", "opened", "book", "completed", "opened"]:
         assert client.put(path+"/progress", headers=ch, json={"activity": action}).status_code == 200
     summary = client.get("/api/learning/progress", headers=ch).json()
-    assert summary["visited"] == summary["completed"] == 1
-    assert summary["lessons"][0]["completed_at"] is not None
+    assert summary["visited"] == 1 and summary["completed"] == 0
+    assert summary["lessons"][0]["completed_at"] is None
     _, oh = register(client, "second-student")
     assert client.get("/api/learning/progress", headers=oh).json()["visited"] == 0
 

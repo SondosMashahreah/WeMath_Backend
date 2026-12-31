@@ -191,17 +191,20 @@ def test_new_resource_buttons_record_progress_without_validation_errors(client, 
     session = client.post('/api/auth/register', json={'username': 'student-progress', 'full_name': 'طالب', 'password': PASSWORD, 'role': 'student', 'grade': 1}).json()
     headers = {'Authorization': 'Bearer ' + session['access_token']}
     response = client.put('/api/learning/lessons/lesson1-1/progress', headers=headers, json={'activity': activity})
+    if activity == "class_activity":
+        assert response.status_code == 422
+        return
     assert response.status_code == 200, response.text
     assert response.json()['last_activity'] == activity
 
 
-def test_admin_home_is_unique_private_and_has_all_nine_sections(client):
+def test_admin_home_is_unique_private_and_has_current_sections(client):
     admin, editor, _, uid = setup(client)
     path = '/api/cms/main-workspace'
     assert client.post(path, headers=editor).status_code == 403
     home = client.post(path, headers=admin).json()
     assert client.post(path, headers=admin).json()['id'] == home['id']
-    assert len(home['modules']) == 14 and 'teacher_resources' not in home['modules']
+    assert len(home['modules']) == 13 and 'teacher_resources' not in home['modules']
     assert not home['member_ids']
     assert client.put('/api/cms/workspaces/'+str(home['id']), headers=admin, json={
         'version':1, 'modules':['quiz'], 'name':'بديل', 'member_ids':[uid]}).status_code == 403

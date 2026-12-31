@@ -66,7 +66,7 @@ def test_deadlines_receipts_privacy_and_results(client):
     assert get('student',s)['notices'][0]['kind']=='overdue'
     other,_=teacher(client,'second.teacher')
     assert get('teacher',other)['notices']==[]
-    row=start(client,s,content['id']).json()
+    row=start(client,s,content['id'],activity='activity').json()
     save(client,s,row,complete=True,checkpoint={'answers':{'0':1}})
     assert get('teacher',th)['tips']==[]
     assert post(f'/submit/{tid}',s,attempt=row['id']).status_code==200

@@ -1,3 +1,4 @@
+import base64
 import pytest
 from sqlalchemy import select
 from app.models import User
@@ -7,7 +8,7 @@ from app.cms.invitations import invitation_preview
 from app.core.config import settings
 from test_cms import other_team, account, setup, create, state, PASSWORD
 
-PNG = b'\x89PNG\r\n\x1a\n' + b'initial-test-content'
+PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')
 MP4 = b'\x00\x00\x00\x18ftypisom' + b'\x00' * 12
 
 
@@ -40,7 +41,8 @@ def test_create_team_defaults_scoped_modules_email_and_disabled_invitation(clien
 
 
 def upload(client, headers, workspace, module='story_video', content=PNG):
-    return client.post(f"/api/cms/media?workspace_id={workspace['id']}&module={module}&filename=test.png", headers={**headers, 'Content-Type': 'application/octet-stream'}, content=content)
+    ext = 'mp4' if content == MP4 else 'pdf' if content.startswith(b'%PDF') else 'png'
+    return client.post(f"/api/cms/media?workspace_id={workspace['id']}&module={module}&filename=test.{ext}", headers={**headers, 'Content-Type': 'application/octet-stream'}, content=content)
 
 
 def test_media_scoping_publication_snapshot_withdrawal_and_ranges(client):
@@ -83,7 +85,12 @@ def test_formats_size_quota_and_module_rules(client, monkeypatch):
     assert upload(client, editor, workspace, 'film', PNG).status_code == 422
     assert upload(client, editor, workspace, 'worksheet', MP4).status_code == 422
     assert upload(client, editor, workspace, 'worksheet', b'<svg onload="alert(1)"/>').status_code == 415
-    assert upload(client, editor, workspace, 'worksheet', PNG + b'x' * (8 * 1024 * 1024)).status_code == 413
+    assert upload(client, editor, workspace, 'worksheet', PNG[:-8]).status_code == 415
+    from app.cms import media
+    assert media.MAX_IMAGE == 8 * 1024 * 1024
+    with monkeypatch.context() as limits:
+        limits.setattr(media, 'MAX_IMAGE', len(PNG) - 1)
+        assert upload(client, editor, workspace, 'worksheet', PNG).status_code == 413
     monkeypatch.setattr(settings, 'CMS_MEDIA_WORKSPACE_MB', 0)
     assert upload(client, editor, workspace, 'worksheet', PNG).status_code == 413
 

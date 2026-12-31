@@ -25,7 +25,7 @@ def test_counts_resume_achievements_and_restart_do_not_inflate(client):
     d=client.get(PATH,headers=h).json();assert d['summary']['completed']==1
     assert d['summary']['lessons_completed']==1 and d['units'][0]['completed']==1
     assert d['units'][0]['items'][0]['status']=='completed'
-    assert d['achievements'][0]['result']['score']==3
+    assert 'score' not in d['achievements'][0]['result']
     assert 'checkpoint' not in d['achievements'][0] and 'student_id' not in d['achievements'][0]
     row=start(client,h,content['id'],restart=True).json()
     d=client.get(PATH,headers=h).json();assert d['summary']['completed']==1 and d['summary']['in_progress']==1

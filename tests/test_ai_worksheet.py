@@ -41,7 +41,7 @@ def test_worksheet_context_reaches_provider_and_rejects_other_lesson(client, mon
                   payload={"title": "ورقة 1", "text": "محتوى الورقة الفعلي"}))
         db.commit()
     captured = []
-    async def provider(data, role, context):
+    async def provider(data, role, db, context):
         captured.append(context)
         return {"reply":"ok"}
     monkeypatch.setattr(api, "forward_chat", provider)

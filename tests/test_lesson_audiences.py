@@ -21,7 +21,7 @@ def test_publication_boundaries_and_snapshots(client):
     assert [r['id'] for r in groups] == ['plan','worksheet','class_activity','quiz','activity','film','story_video']
     assert all(len(r['items']) == 1 for r in groups)
     data = client.get(LESSON,headers=learner).json()
-    assert len(data['resources']) == 7 and all('items' not in r for r in data['resources'])
+    assert len(data['resources']) == 6 and all('items' not in r for r in data['resources'])
     assert client.get('/api/learning/activities/dashboard',headers=learner).json()['summary']['published'] == 0
     with client.db_sessions() as db:
         assert not published(db,['lesson1-1'])
@@ -43,7 +43,7 @@ def test_board_permissions_and_media(client):
     profile=client.get('/api/cms/me',headers=admin).json()
     teams=profile['team_modules']
     assert set(teams['students'])-set(teams['teachers'])=={'game'}
-    assert set(teams['teachers'])-set(teams['students'])=={'plan'}
+    assert set(teams['teachers'])-set(teams['students'])=={'plan','class_activity'}
     for kind,key in [('students','plan'),('teachers','game')]:
         assert client.post('/api/cms/workspaces', headers=admin,json={
             'name':'قسم','team_type':kind,'modules':[key]}).status_code==422

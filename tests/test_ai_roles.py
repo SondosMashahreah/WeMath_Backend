@@ -27,7 +27,7 @@ def session(client, role):
 def test_role_routes_and_spoofing(client, monkeypatch):
     calls = []
 
-    async def provider(data, role, context=None):
+    async def provider(data, role, db, context=None):
         calls.append(role)
         return {"reply": "ok"}
 

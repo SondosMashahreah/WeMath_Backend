@@ -28,7 +28,7 @@ def periods(events, days, today):
 
 
 def family_report(context, published, attempts, progress, units, topics, seconds, view, finished):
-    events, seen, practice = [], set(), []
+    events, seen, latest_practice = [], set(), {}
     revisions = {}
     for row in reversed(attempts):
         key = (row.lesson_id, row.activity, row.resource_key)
@@ -50,7 +50,9 @@ def family_report(context, published, attempts, progress, units, topics, seconds
             result = row.result or {}
             if row.activity not in ("worksheet","quiz") and result.get("max_score"):
                 event.update(score=result["score"], maximum=result["max_score"])
-                practice.append(event)
+                # Keep every finish in history, but classify only the latest completed practice.
+                if key not in latest_practice or event["at"] >= latest_practice[key]["at"]:
+                    latest_practice[key] = event
             events.append(event)
 
     for lesson_id, record in progress.items():
@@ -75,6 +77,7 @@ def family_report(context, published, attempts, progress, units, topics, seconds
     }
     if view == "summary":
         return report
+    practice = latest_practice.values()
     review = sorted((e for e in practice if e["score"] < e["maximum"]),
                     key=lambda e: e["at"], reverse=True)
     return {

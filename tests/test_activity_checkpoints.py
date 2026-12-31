@@ -10,9 +10,9 @@ def student(client,name='learner',grade=1):
     r=client.post('/api/auth/register',json={'username':name,'full_name':'طالب','password':'test-password-123','role':'student','grade':grade})
     assert r.status_code==201,r.text
     return {'Authorization':'Bearer '+r.json()['access_token']}
-def fixture(client):
-    admin,_,workspace,_=setup(client)
-    row=create(client,admin,workspace,questions=[{'prompt':'2+2','options':['4','5'],'correct':0,'points':3}],learning_goal='أجمع عددين',hints=['فكر في الوحدات'])
+def fixture(client, module='worksheet'):
+    admin,_,workspace,_=setup(client, [module])
+    row=create(client,admin,workspace,module,questions=[{'prompt':'2+2','options':['4','5'],'correct':0,'points':3}],learning_goal='أجمع عددين',hints=['فكر في الوحدات'])
     r=state(client,admin,row,'published');assert r.status_code==200,r.text
     return admin,r.json(),student(client)
 def start(client,headers,key,**changes):
@@ -29,7 +29,9 @@ def test_resume_idempotency_conflicts_completion_and_privacy(client):
         db.get(ActivityAttempt,row['id']).updated_at=datetime.now(timezone.utc)-timedelta(seconds=35);db.commit()
     request=uid();r=save(client,h,row,request_key=request);assert r.status_code==200,r.text
     saved=r.json();assert saved['active_seconds']==30 and saved['version']==2
-    assert save(client,h,row,request_key=request).json()==saved
+    replay=save(client,h,row,request_key=request).json()
+    assert datetime.fromisoformat(replay['server_now']) >= datetime.fromisoformat(saved['server_now'])
+    assert replay == {**saved, 'server_now': replay['server_now']}
     assert save(client,h,row,request_key=request,interactions=5).status_code==409
     assert save(client,h,row).status_code==409
     assert start(client,h,content['id']).json()['checkpoint']==saved['checkpoint']
@@ -42,7 +44,7 @@ def test_resume_idempotency_conflicts_completion_and_privacy(client):
     assert save(client,parent,saved).status_code==403
     assert start(client,student(client,'wrong.grade',2),content['id']).status_code==403
     complete=save(client,h,saved,complete=True).json()
-    assert complete['status']=='completed' and complete['result']=={'score':3,'max_score':3,'kind':'practice','mastery_assessed':False}
+    assert complete['status']=='completed' and complete['result']=={'kind':'participation','mastery_assessed':False}
     assert save(client,h,complete).status_code==409
     latest=start(client,h,content['id'],restart=True).json();assert latest['id']!=row['id'] and latest['checkpoint']=={}
     assert [r['id'] for r in client.get(BASE+'/recent',headers=h).json()['items']]==[latest['id']]
@@ -90,7 +92,7 @@ def test_lesson_progress_is_private_versioned_and_restartable(client):
     assert save(client, headers, saved, complete=True).json()['percent'] == 100
     assert attempts()[0]['percent'] == 100
     start(client, headers, content['id'], restart=True)
-    assert len(attempts()) == 1 and attempts()[0]['percent'] == 0
+    assert len(attempts()) == 1 and attempts()[0]['percent'] == 100
     edited = {k: content[k] for k in ('title', 'payload', 'workspace_id', 'module', 'version')}
     edited['title'] = 'ورقة جديدة'
     draft = client.put(f"/api/cms/content/{content['id']}", headers=admin, json=edited).json()

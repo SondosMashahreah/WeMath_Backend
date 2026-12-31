@@ -7,7 +7,7 @@ BASE='/api/studio'
 
 
 def build(client):
-    admin,content,s=fixture(client)
+    admin,content,s= fixture(client, 'activity')
     th,_=teacher(client)
     def post(path,h,**data):
         return client.post(BASE+path,headers=h,json=data)
@@ -32,7 +32,7 @@ def test_explicit_submission_and_private_results(client):
     get,post,path,th,s,uid,data,content,admin=build(client)
     parent=account(client,'guardian')
     assert client.post('/api/parents/children/link',headers=parent,json={'username':'learner','password':'test-password-123'}).status_code==201
-    old=start(client,s,content['id']).json()
+    old=start(client,s,content['id'],activity='activity').json()
     save(client,s,old,complete=True)
     tid=post(path+'/tasks',th,**data).json()['id']
     assert client.get('/api/learning/activities/dashboard',headers=s).json()['assignments_available']
@@ -40,7 +40,7 @@ def test_explicit_submission_and_private_results(client):
     assert client.get(BASE+path+'/preview',headers=th,params=args).json()['questions']
     submit=f'/submit/{tid}'
     assert post(submit,s,attempt=old['id']).status_code==409
-    attempt=start(client,s,content['id'],restart=True).json()
+    attempt=start(client,s,content['id'],activity='activity',restart=True).json()
     save(client,s,attempt,complete=True)
     assert get('/mine',s).json()['tasks'][0]['candidate']['score']==3
     assert get(path,th).json()['tasks'][0]['results'][0]['result']=={}

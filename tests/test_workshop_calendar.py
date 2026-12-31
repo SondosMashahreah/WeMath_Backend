@@ -11,7 +11,8 @@ def put_entry(db, key, day, category='ministry', published=True, archived=False)
 def test_public_month_counts_include_all_days_not_only_first_page(client):
     with client.db_sessions() as db:
         for i in range(25): put_entry(db, f'ministry-{i:02}', date(2026, 11, 10))
-        put_entry(db, 'another-day', date(2026, 11, 30), archived=True)
+        put_entry(db, 'another-day', date(2026, 11, 30))
+        put_entry(db, 'hidden-archive', date(2026, 11, 30), archived=True)
         put_entry(db, 'wrong-category', date(2026, 11, 10), category='universities')
         put_entry(db, 'private', date(2026, 11, 10), published=False)
         put_entry(db, 'next-month', date(2026, 12, 1))

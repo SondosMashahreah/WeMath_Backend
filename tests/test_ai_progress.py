@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from app.activities.api import digest
+from app.activities.contracts import digest
 from app.models.activity import ActivityAttempt
 from app.models.learning import LessonProgress, AssessmentResult, ParentChild
 from app.cms.models import PublishedResource
@@ -13,12 +13,12 @@ from sqlalchemy import select
 def seed(client, uid):
     now = datetime.now(timezone.utc)
     with client.db_sessions() as db:
-        key = add_resource(db, uid, "worksheet", "تدريب الجمع", text="جمع",
+        key = add_resource(db, uid, "activity", "تدريب الجمع", text="جمع",
                            questions=[{"prompt":"كم 1+2","correct":0}])
         item = db.get(PublishedResource, int(key)).payload
         db.add(LessonProgress(student_id=uid, lesson_id="lesson1-1", status="completed", completed_at=now))
         db.add(LessonProgress(student_id=uid, lesson_id="lesson1-2", status="started"))
-        db.add(ActivityAttempt(id="attempt-1", student_id=uid, lesson_id="lesson1-1", activity="worksheet",
+        db.add(ActivityAttempt(id="attempt-1", student_id=uid, lesson_id="lesson1-1", activity="activity",
             resource_key=key, content_revision=digest(item), request_key="request-1", title="تدريب الجمع",
             status="completed", started_at=now, updated_at=now, completed_at=now,
             checkpoint={"answers":{"0":1}, "private":"do-not-forward"},

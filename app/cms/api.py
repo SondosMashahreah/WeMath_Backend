@@ -1,5 +1,6 @@
 from . import responses
 from typing import Literal
+from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, or_, select
@@ -209,14 +210,14 @@ def list_content(area: str = '', category: str = '', competition_key: str = '', 
     return {"items": [service.serialize(row) for row in rows], "total": total, "counts": counts}
 
 
-def new_content(db, user, data):
+def new_content(db, user, data, create_key=None):
     workspace = service.workspace_access(db, user, data.workspace_id, data.module)
     if data.module not in effective_modules(workspace):
         raise HTTPException(422, "أضيفي القسم إلى اللوحة قبل إدخال محتواه")
     from .media import validate_media
     validate_media(db, data.workspace_id, data.module, data.payload.model_dump())
     data.payload.lesson_audience = service.lesson_audience(workspace, data.module, data.payload.lesson_audience)
-    row = Content(workspace_id=data.workspace_id, module=data.module, title=data.title,
+    row = Content(workspace_id=data.workspace_id, module=data.module, title=data.title, create_key=create_key,
                   payload=data.payload.model_dump(mode="json"), author_id=user.id, status="draft", version=1)
     db.add(row)
     db.flush()
@@ -225,10 +226,37 @@ def new_content(db, user, data):
     return row
 
 
+class CreateMaterial(ContentWrite):
+    create_key: UUID | None = None
+
+
+def replay_create(db, user, data, key):
+    workspace = service.workspace_access(db, user, data.workspace_id, data.module)
+    row = db.scalar(select(Content).where(Content.author_id == user.id, Content.create_key == key))
+    if row is None:
+        return None
+    data.payload.lesson_audience = service.lesson_audience(workspace, data.module, data.payload.lesson_audience)
+    if (row.workspace_id != workspace.id or row.module != data.module or row.version != 1
+            or row.status != "draft" or row.title != data.title
+            or row.payload != data.payload.model_dump(mode="json")):
+        raise HTTPException(409, "سبق حفظ هذه المادة. افتحي قائمة المواد وراجعي النسخة المحفوظة قبل المتابعة.")
+    return service.serialize(row)
+
+
 @router.post("/content", status_code=201, response_model=responses.ContentView)
-def create_content(data: ContentWrite, user=Depends(staff), db: Session = Depends(get_db)):
-    row = new_content(db, user, data)
-    db.commit()
+def create_content(data: CreateMaterial, user=Depends(staff), db: Session = Depends(get_db)):
+    key = str(data.create_key) if data.create_key else None
+    if key and (saved := replay_create(db, user, data, key)):
+        return saved
+    try:
+        row = new_content(db, user, data, create_key=key)
+        db.commit()
+    except IntegrityError:
+        # A concurrent request can commit after the initial lookup.
+        db.rollback()
+        if key and (saved := replay_create(db, user, data, key)):
+            return saved
+        raise
     return service.serialize(row)
 
 

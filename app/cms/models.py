@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import CheckConstraint, Boolean, LargeBinary, DateTime, ForeignKey, Integer, JSON, String, Text, func
+from sqlalchemy import Index, CheckConstraint, Boolean, LargeBinary, DateTime, ForeignKey, Integer, JSON, String, Text, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base
 
@@ -23,7 +23,10 @@ class Membership(Base):
 
 class Content(Base):
     __tablename__ = "cms_content"
-    __table_args__ = (CheckConstraint("version > 0", name="ck_wm_content_version"),)
+    __table_args__ = (CheckConstraint("version > 0", name="ck_wm_content_version"),
+                      Index("uq_cms_author_create_key", "author_id", "create_key", unique=True,
+                            postgresql_where=text("create_key IS NOT NULL")))
+    create_key: Mapped[str | None] = mapped_column(String(36), nullable=True)
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     workspace_id: Mapped[int] = mapped_column(ForeignKey("cms_workspaces.id"), index=True)
     module: Mapped[str] = mapped_column(String(40), index=True)

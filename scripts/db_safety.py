@@ -18,7 +18,7 @@ def check(db):
     db.execute(text("SET LOCAL lock_timeout = '4s'"))
     revision = db.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
     print("Alembic", revision)
-    if revision not in {"wemath_coverage_20261228", "wm_db_integrity_20261229"}:
+    if revision not in {"wemath_coverage_20261228", "wm_db_integrity_20261229", "wm_draft_key_20261231"}:
         raise SystemExit("Unexpected revision. Review pending migrations before continuing.")
     tables = set(inspect(db).get_table_names())
     checks = {

@@ -17,6 +17,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.auth.jwt import decode_access_token
 from app.core.config import settings
+from app.core.api_errors import install_errors
 from app.db.base import Base
 from app.db.database import get_db
 from app.models import CurriculumBook, CurriculumLesson, CurriculumUnit, Role, User
@@ -44,9 +45,11 @@ def client():
         db.add(CurriculumBook(id="book2", grade=2, semester=1, period_label="الفصل الأول", title="رياضيات 2", source_url="https://example.org/book2.pdf", catalog_urls=[], source_sha256="1" * 64, snapshot_date=date.today()))
         for data in json.loads((Path(__file__).parents[1] / "alembic/data/platform_catalog_20261026.json").read_text(encoding="utf-8")):
             if data["event_date"]: data["event_date"] = date.fromisoformat(data["event_date"])
+            data["is_demo"] = False  # Exercise the published catalogue using isolated fixtures.
             db.add(PlatformEntry(**data))
         db.commit()
     app = FastAPI()
+    install_errors(app)
     install_platform(app)
 
     def database():
@@ -157,7 +160,7 @@ def test_assistant_is_bounded_and_returns_real_catalog_links(client):
     for expression in ("1 / 0", "9 ** 999999", "2 ** (2 ** 8)"):
         assert "تعذّر" in client.post("/api/platform/assistant", json={"message": expression}).json()["answer"]
     data = client.post("/api/platform/assistant", json={"message": "الجمع", "grade": 1}).json()
-    assert data["is_demo"] and data["sources"][0]["source_url"] == "https://example.org/book.pdf"
+    assert not data["is_demo"] and data["sources"][0]["source_url"] == "https://example.org/book.pdf"
     assert client.post("/api/platform/assistant", json={"message": "__import__('os')"}).json()["sources"] == []
 
 

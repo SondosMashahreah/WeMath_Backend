@@ -64,18 +64,12 @@ def test_scoped_banks_and_materials(client):
         data=client.get(base+'content?area='+a,headers=admin).json()
         assert data['total']==1 and data['items'][0]['payload']['lesson_audience']==a
     pdf=b'%PDF-1.7\nexample\n%%EOF'
-    key=upload(client,admin,home,'parent_quiz',pdf).json()['asset_id']
-    row=create(client,admin,home,'parent_quiz',category='general',questions=[question],media=[dict(kind='document',asset_id=key)])
-    live=state(client,admin,row,'published').json()
-    assert client.get('/api/media/'+key).status_code==404
-    assert client.get('/api/platform/entries/cms-'+str(row['id'])).status_code==404
-    assert client.get(base+'family-materials',headers=learner).status_code==403
-    assert client.get(base+'family-materials',headers=parent).json()['items'][0]['questions']
-    url='/api/parents/material-media/'+key
-    assert client.get(url,headers=parent).content==pdf
-    assert client.get(url,headers=learner).status_code==403
-    assert state(client,admin,live,'archived').status_code==200
-    assert client.get(url,headers=parent).status_code==404
+    # Retired family material routes must not expose legacy resources.
+    assert 'parent_quiz' not in home['modules']
+    assert upload(client,admin,home,'parent_quiz',pdf).status_code in (403, 422)
+    for headers in (parent, learner):
+        assert client.get(base+'family-materials',headers=headers).status_code == 404
+        assert client.get('/api/parents/material-media/old',headers=headers).status_code == 404
     tip=create(client,admin,home,'assistant',category='general',summary='تعليمات')
     assert state(client,admin,tip,'published').status_code==200
     assert client.get(base+'assistant-materials').json()['total']==1
