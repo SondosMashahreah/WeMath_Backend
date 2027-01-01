@@ -1,6 +1,7 @@
 """Background jobs. Both use the same services as interactive requests."""
 import asyncio
-import logging
+from app.core import observability as obs
+from app.core.config import settings
 from contextlib import asynccontextmanager
 from fastapi import HTTPException
 from sqlalchemy import select, func
@@ -67,7 +68,7 @@ def expire(db):
                 raise
         except Exception:
             db.rollback()
-            logging.exception('Could not finish a timed paper')
+            obs.signal('job_attempt')
             continue
         db.query(TimedAttempt).filter_by(attempt=key).delete()
         db.commit()
@@ -87,7 +88,11 @@ async def worker():
         try:
             await asyncio.to_thread(tick)
         except Exception:
-            logging.exception('Scheduled publication failed')
+            obs.signal('job_worker')
+        try:
+            await asyncio.to_thread(obs.notify, engine, settings)
+        except Exception:
+            obs.emit('alert_check_failed')
         await asyncio.sleep(30)
 
 

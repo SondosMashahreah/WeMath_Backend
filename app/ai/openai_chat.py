@@ -1,4 +1,5 @@
 """Direct Algo provider. Only published public entries are searchable."""
+from app.core.observability import outgoing
 import asyncio
 from collections import deque
 import json
@@ -96,7 +97,7 @@ async def complete(client, messages, tools):
     if tools:
         payload.update(tools=[SEARCH], parallel_tool_calls=False)
     response = await client.post("https://api.openai.com/v1/chat/completions",
-        headers={"Authorization": "Bearer " + config.OPENAI_API_KEY.get_secret_value().strip()},
+        headers={**outgoing(), "Authorization": "Bearer " + config.OPENAI_API_KEY.get_secret_value().strip()},
         json=payload)
     if response.status_code >= 400:
         # Never log messages, access keys or the upstream response body.

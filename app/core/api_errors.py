@@ -1,6 +1,7 @@
 """HTTP error boundary. No rejected values, SQL or external response bodies."""
 import logging
 from uuid import uuid4
+from app.core.observability import emit
 
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -57,10 +58,10 @@ def install_errors(app):
         state = getattr(getattr(exc, "orig", None), "sqlstate", None)
         if state in {"40001", "40P01"}:
             return problem(request, 409, "تعارض تحديثان. حدّثي البيانات ثم أعيدي المحاولة.")
-        log.error("database error id=%s type=%s", trace(request), type(exc).__name__)
+        emit("database_failure", logging.ERROR, error_type=type(exc).__name__)
         return problem(request, 503, "قاعدة البيانات غير متاحة حاليًا. حاولي لاحقًا.")
 
     @app.exception_handler(Exception)
     async def fallback(request, exc):
-        log.error("unexpected error id=%s type=%s", trace(request), type(exc).__name__)
+        emit("unexpected_failure", logging.ERROR, error_type=type(exc).__name__)
         return problem(request, 500, "تعذّر إتمام الطلب. احتفظي برقم الطلب عند التواصل مع الدعم.")
