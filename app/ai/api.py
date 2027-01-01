@@ -10,7 +10,9 @@ from typing import Literal
 
 from app.core.config import settings
 from app.auth.dependencies import require_roles
-from app.platform.auth import teacher_required
+from app.platform.auth import teacher_required, bearer
+from app.auth.portal import owner
+from app.ai.exam import exam_reply
 from app.ai import openai_chat
 from app.ai.roles import AgentRole, agent_prompt
 from app.ai.context import resolve_context, prompt_with_context, segments
@@ -68,6 +70,15 @@ class AIChatRequest(BaseModel):
 
 
 async def forward_chat(data: AIChatRequest, role: AgentRole, db: Session, context: dict | None = None):
+    # Strip contact details before passing free text to either external provider.
+    def minimise(text):
+        text = re.sub(r"[^\s@]+@[^\s@]+\.[^\s@]+", "[بريد محجوب]", text)
+        return re.sub(r"(?<!\d)(?:\+?970|\+?972|0|٠|۰)[5٥۵]\d{8}(?!\d)|(?i:رقم الهوية|هوية|identity|id)\s*[:#-]?\s*\d{8,12}(?!\d)", "[بيانات محجوبة]", text)
+
+    data = data.model_copy(update={
+        "message": minimise(data.message),
+        "history": [turn.model_copy(update={"content": minimise(turn.content)}) for turn in data.history],
+    })
     if openai_chat.configured():
         return await openai_chat.answer(
             db, prompt_with_context(agent_prompt(role), context or {}),
@@ -177,7 +188,11 @@ async def forward_chat(data: AIChatRequest, role: AgentRole, db: Session, contex
 
 
 @router.post("/chat")
-async def chat_with_ai(data: AIChatRequest, db: Session = Depends(get_db)):
+async def chat_with_ai(data: AIChatRequest, db: Session = Depends(get_db), credentials=Depends(bearer)):
+    if credentials:
+        user = owner(credentials, db)
+        if locked := exam_reply(db, user.id):
+            return locked
     # Visitor requests never use private account or catalog context.
     return await forward_chat(data, "visitor", db, resolve_context("visitor", data.context_path))
 
@@ -206,8 +221,15 @@ def account_context(data, role, user, db):
     return context
 
 
+@router.get("/student/exam")
+def exam_status(user: User = Depends(require_roles("student")), db: Session = Depends(get_db)):
+    return exam_reply(db, user.id) or {"exam_locked": False}
+
+
 @router.post("/student/chat")
 async def student_chat(data: AIChatRequest, user: User = Depends(require_roles("student")), db: Session = Depends(get_db)):
+    if locked := exam_reply(db, user.id):
+        return locked
     navigation = named_navigation_response(db, "student", user, data)
     if navigation is not None:
         return navigation
@@ -219,6 +241,8 @@ async def student_chat(data: AIChatRequest, user: User = Depends(require_roles("
 
 @router.post("/parent/chat")
 async def parent_chat(data: AIChatRequest, user: User = Depends(require_roles("parent")), db: Session = Depends(get_db)):
+    if locked := exam_reply(db, user.id):
+        return locked
     navigation = named_navigation_response(db, "parent", user, data)
     if navigation is not None:
         return navigation
@@ -230,6 +254,8 @@ async def parent_chat(data: AIChatRequest, user: User = Depends(require_roles("p
 
 @router.post("/teacher/chat")
 async def teacher_chat(data: AIChatRequest, user: User = Depends(teacher_required), db: Session = Depends(get_db)):
+    if locked := exam_reply(db, user.id):
+        return locked
     navigation = named_navigation_response(db, "teacher", user, data)
     if navigation is not None:
         return navigation

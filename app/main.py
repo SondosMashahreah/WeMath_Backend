@@ -5,6 +5,7 @@ from time import perf_counter
 from fastapi import Depends, FastAPI, Request
 from app.api.routes import mount_v1
 from app.core import observability as obs
+from app.api.privacy import router as privacy_router
 from app.api.observability import router as ops_router
 from app.core.api_errors import install_errors, trace
 from app.schemas.api import ApiError, Live, Health
@@ -60,6 +61,7 @@ async def request_timing(request, call_next):
 install_security(app)
 mount_v1(app)
 app.include_router(ops_router)
+app.include_router(privacy_router)
 obs.privacy()
 obs.instrument(engine)
 
