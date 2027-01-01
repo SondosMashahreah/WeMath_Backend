@@ -115,6 +115,8 @@ def edit(uid: int, data: Edit, user=Depends(admin), db=Depends(get_db)):
     row = db.scalar(select(User).where(User.id == uid).with_for_update())
     if not row:
         raise HTTPException(404, 'الحساب غير موجود')
+    if db.scalar(select(Audit.id).where(Audit.target == str(uid), Audit.action == "privacy.approved").limit(1)):
+        raise HTTPException(409, "لا يمكن تعديل حساب محذوف")
     if uid == user.id or {"admin","supervisor"}.intersection(get_user_roles(db, uid)):
         raise HTTPException(403, 'حسابات الإدارة محمية')
     if row.token_version != data.version:
