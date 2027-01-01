@@ -2,6 +2,7 @@
 from sqlalchemy import select
 from app.ai import api
 from app.ai.roles import agent_prompt
+import json
 from app.ai.context import prompt_with_context
 from app.auth.jwt import create_access_token
 from app.models import Role, User, UserRole
@@ -91,5 +92,6 @@ def test_webhook_payload_is_server_owned(client, monkeypatch):
     response = client.post("/api/ai/student/chat", headers=session(client, "student"), json={"message": "Hello"})
     assert response.status_code == 200
     payload, headers = captured[0]
-    assert payload == {"message": "Hello", "history": [], "agent_role": "student", "system_prompt": prompt_with_context(agent_prompt("student"), {"page": "بوابة الطالب"})}
+    assert json.loads(payload.pop("message")) == {"question": "Hello", "reference": {"page": "بوابة الطالب"}}
+    assert payload == { "history": [], "agent_role": "student", "system_prompt": prompt_with_context(agent_prompt("student"), {"page": "بوابة الطالب"})}
     assert headers["X-WeMath-Secret"] == "test-secret"
