@@ -1,10 +1,8 @@
 """Direct Algo provider. Only published public entries are searchable."""
 from app.core.observability import outgoing
-import asyncio
-from collections import deque
+from app.ai import guard
 import json
 import logging
-from time import monotonic
 
 from fastapi import HTTPException
 import httpx
@@ -20,12 +18,15 @@ class Provider(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
     OPENAI_API_KEY: SecretStr = Field(default=SecretStr(""), repr=False)
     OPENAI_MODEL: str = "gpt-4.1-mini"
+    ALGO_ACCOUNT_PER_MINUTE: int = Field(10, ge=1)
+    ALGO_MAX_INPUT_BYTES: int = Field(32000, ge=4096, le=96000)
+    ALGO_MAX_OUTPUT_TOKENS: int = Field(900, ge=100, le=2000)
     ALGO_CALLS_PER_MINUTE: int = Field(30, ge=1)
     ALGO_CALLS_PER_DAY: int = Field(300, ge=1)
 
 
 config = Provider()
-calls = deque()
+
 SECTIONS = ("workshops", "competitions", "initiatives")
 SEARCH = {
     "type": "function",
@@ -59,19 +60,6 @@ def configured():
     return bool(config.OPENAI_API_KEY.get_secret_value().strip())
 
 
-def reserve():
-    # Rolling guard per worker, including the second call after a search.
-    now = monotonic()
-    while calls and now - calls[0] >= 86400:
-        calls.popleft()
-    if len(calls) >= config.ALGO_CALLS_PER_DAY or (
-        len(calls) >= config.ALGO_CALLS_PER_MINUTE and
-        now - calls[-config.ALGO_CALLS_PER_MINUTE] < 60
-    ):
-        raise HTTPException(429, "وصل المساعد إلى حد الاستخدام. حاول لاحقًا.")
-    calls.append(now)
-
-
 def search(db, function):
     if function.get("name") != "find_public_entries":
         return []
@@ -79,7 +67,9 @@ def search(db, function):
         args = json.loads(function.get("arguments", ""))
     except (TypeError, ValueError):
         return []
-    if not isinstance(args, dict) or args.get("section") not in SECTIONS or not isinstance(args.get("q"), str):
+    if not isinstance(args, dict) or set(args) != {"q", "section"} or args.get("section") not in SECTIONS or not isinstance(args.get("q"), str):
+        return []
+    if len(args["q"]) > 100 or guard.blocked(args["q"]) or guard.clean(args["q"]) != args["q"]:
         return []
     try:
         rows = list_entries(db, args["section"], q=args["q"].strip()[:100], archived=False, limit=6)
@@ -90,16 +80,16 @@ def search(db, function):
         db.rollback()
 
 
-async def complete(client, messages, tools):
-    reserve()
+async def complete(db, client, messages, tools):
     payload = {"model": config.OPENAI_MODEL.strip(), "messages": messages,
-               "store": False, "max_completion_tokens": 900}
+               "store": False, "max_completion_tokens": config.ALGO_MAX_OUTPUT_TOKENS}
     if tools:
         payload.update(tools=[SEARCH], parallel_tool_calls=False)
+    guard.reserve(db, payload, config)
     response = await client.post("https://api.openai.com/v1/chat/completions",
         headers={**outgoing(), "Authorization": "Bearer " + config.OPENAI_API_KEY.get_secret_value().strip()},
         json=payload)
-    if response.status_code >= 400:
+    if response.status_code != 200:
         # Never log messages, access keys or the upstream response body.
         try:
             code = response.json()["error"]["code"]
@@ -111,8 +101,12 @@ async def complete(client, messages, tools):
         if response.status_code == 429:
             raise HTTPException(429, "المساعد مشغول أو بلغ حد الاستخدام. حاول لاحقًا.")
         raise HTTPException(502, "تعذّر الحصول على رد من المساعد.")
-    msg = response.json()["choices"][0]["message"]
-    if not isinstance(msg, dict):
+    choice = response.json()["choices"][0]
+    if choice.get("finish_reason") not in ("stop", "tool_calls"):
+        raise ValueError()
+    msg = choice["message"]
+    if (not isinstance(msg, dict) or msg.get("role") != "assistant" or msg.get("refusal")
+            or bool(msg.get("tool_calls")) != (choice["finish_reason"] == "tool_calls")):
         raise ValueError()
     return msg
 
@@ -121,24 +115,32 @@ async def answer(db, prompt, history, message):
     messages = [{"role": "system", "content": prompt + GUIDE}, *history,
                 {"role": "user", "content": message}]
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(48, connect=10)) as client:
-            result = await complete(client, messages, True)
+        async with httpx.AsyncClient(trust_env=False, timeout=httpx.Timeout(48, connect=10)) as client:
+            result = await complete(db, client, messages, True)
             tools = result.get("tool_calls")
             if tools:
                 if not isinstance(tools, list) or len(tools) != 1:
                     raise ValueError()
                 call = tools[0]
-                rows = search(db, call["function"])
+                if (call.get("type") != "function" or not isinstance(call.get("id"), str)
+                        or not 1 <= len(call["id"]) <= 128 or not isinstance(call["function"]["arguments"], str)
+                        or len(call["function"]["arguments"]) > 1024):
+                    raise ValueError()
+                rows = guard.reference(search(db, call["function"]))
                 if not rows:
                     return {"reply": "ما لقيت نتائج منشورة مطابقة. جرّب كلمة بحث أقصر."}
+                tools = [{"id": call["id"], "type": "function", "function": {
+                    "name": "find_public_entries", "arguments": call["function"]["arguments"]}}]
                 messages = [*messages, {"role": "assistant", "tool_calls": tools, "content": None},
                             {"role": "tool", "tool_call_id": call["id"],
                              "content": json.dumps(rows, ensure_ascii=False)}]
-                result = await complete(client, messages, False)
+                result = await complete(db, client, messages, False)
+            if result.get("tool_calls"):
+                raise ValueError()
             text = result.get("content")
             if not isinstance(text, str) or not text.strip():
                 raise ValueError()
-            return {"reply": text.strip()}
+            return guard.checked(text)
     except httpx.TimeoutException:
         raise HTTPException(504, "تأخر رد المساعد.") from None
     except (httpx.RequestError, ValueError, TypeError, KeyError, IndexError, AttributeError):

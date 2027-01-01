@@ -13,7 +13,8 @@ from app.auth.dependencies import require_roles
 from app.platform.auth import teacher_required, bearer
 from app.auth.portal import owner
 from app.ai.exam import exam_reply
-from app.ai import openai_chat
+from app.ai import guard, openai_chat
+from app.auth.limits import consume
 from app.ai.roles import AgentRole, agent_prompt
 from app.ai.context import resolve_context, prompt_with_context, segments
 from app.ai.worksheet import worksheet_context
@@ -70,21 +71,19 @@ class AIChatRequest(BaseModel):
 
 
 async def forward_chat(data: AIChatRequest, role: AgentRole, db: Session, context: dict | None = None):
-    # Strip contact details before passing free text to either external provider.
-    def minimise(text):
-        text = re.sub(r"[^\s@]+@[^\s@]+\.[^\s@]+", "[بريد محجوب]", text)
-        return re.sub(r"(?<!\d)(?:\+?970|\+?972|0|٠|۰)[5٥۵]\d{8}(?!\d)|(?i:رقم الهوية|هوية|identity|id)\s*[:#-]?\s*\d{8,12}(?!\d)", "[بيانات محجوبة]", text)
-
-    data = data.model_copy(update={
-        "message": minimise(data.message),
-        "history": [turn.model_copy(update={"content": minimise(turn.content)}) for turn in data.history],
-    })
+    db.rollback()
+    if guard.blocked(data.message):
+        return guard.REFUSE.copy()
+    message = guard.clean(data.message)
+    context = guard.reference(context or {})
+    turns = provider_history(data.history, role)
+    history = [] if any(guard.blocked(t.content) for t in turns) else [
+        {"role": t.role, "content": guard.clean(t.content)} for t in turns[-6:]
+    ]
+    prompt = prompt_with_context(agent_prompt(role), context)
+    message = guard.question(message, context)
     if openai_chat.configured():
-        return await openai_chat.answer(
-            db, prompt_with_context(agent_prompt(role), context or {}),
-            [turn.model_dump() for turn in provider_history(data.history, role)],
-            data.message,
-        )
+        return await openai_chat.answer(db, prompt, history, message)
 
     if not settings.N8N_WEBHOOK_URL:
         raise HTTPException(
@@ -105,14 +104,12 @@ async def forward_chat(data: AIChatRequest, role: AgentRole, db: Session, contex
         )
 
     payload = {
-        "message": data.message,
+        "message": message,
         "agent_role": role,
-        "system_prompt": prompt_with_context(agent_prompt(role), context or {}),
-        "history": [
-            item.model_dump()
-            for item in provider_history(data.history, role)
-        ],
+        "system_prompt": prompt,
+        "history": history,
     }
+    guard.reserve(db, payload, openai_chat.config)
 
     headers = {
         "X-WeMath-Secret": settings.N8N_WEBHOOK_SECRET,
@@ -173,9 +170,9 @@ async def forward_chat(data: AIChatRequest, role: AgentRole, db: Session, contex
             detail="AI service returned an invalid response",
         )
 
-    response_data = {
-        "reply": reply.strip(),
-    }
+    response_data = guard.checked(reply)
+    if response_data.get("private_reply"):
+        return response_data
 
     # اختياري: إذا أرجع n8n الحقل verdict ("yes" | "no") نمرّره للواجهة
     # لتحريك Algo بدقة بدل الاعتماد على تحليل نص الرد.
@@ -193,6 +190,7 @@ async def chat_with_ai(data: AIChatRequest, db: Session = Depends(get_db), crede
         user = owner(credentials, db)
         if locked := exam_reply(db, user.id):
             return locked
+        consume(db, "algo-account", user.id, openai_chat.config.ALGO_ACCOUNT_PER_MINUTE, 60)
     # Visitor requests never use private account or catalog context.
     return await forward_chat(data, "visitor", db, resolve_context("visitor", data.context_path))
 
@@ -230,6 +228,7 @@ def exam_status(user: User = Depends(require_roles("student")), db: Session = De
 async def student_chat(data: AIChatRequest, user: User = Depends(require_roles("student")), db: Session = Depends(get_db)):
     if locked := exam_reply(db, user.id):
         return locked
+    consume(db, "algo-account", user.id, openai_chat.config.ALGO_ACCOUNT_PER_MINUTE, 60)
     navigation = named_navigation_response(db, "student", user, data)
     if navigation is not None:
         return navigation
@@ -243,6 +242,7 @@ async def student_chat(data: AIChatRequest, user: User = Depends(require_roles("
 async def parent_chat(data: AIChatRequest, user: User = Depends(require_roles("parent")), db: Session = Depends(get_db)):
     if locked := exam_reply(db, user.id):
         return locked
+    consume(db, "algo-account", user.id, openai_chat.config.ALGO_ACCOUNT_PER_MINUTE, 60)
     navigation = named_navigation_response(db, "parent", user, data)
     if navigation is not None:
         return navigation
@@ -256,6 +256,7 @@ async def parent_chat(data: AIChatRequest, user: User = Depends(require_roles("p
 async def teacher_chat(data: AIChatRequest, user: User = Depends(teacher_required), db: Session = Depends(get_db)):
     if locked := exam_reply(db, user.id):
         return locked
+    consume(db, "algo-account", user.id, openai_chat.config.ALGO_ACCOUNT_PER_MINUTE, 60)
     navigation = named_navigation_response(db, "teacher", user, data)
     if navigation is not None:
         return navigation
