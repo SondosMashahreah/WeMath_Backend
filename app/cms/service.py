@@ -1,3 +1,4 @@
+from app.core.observability import emit
 from datetime import date, datetime, timezone
 from fastapi import HTTPException
 from sqlalchemy import select, delete
@@ -69,6 +70,7 @@ def check_version(row, version):
 
 
 def audit(db, user, action, target):
+    emit("audit_staged", group=action.partition(".")[0] if action.partition(".")[0] in {"account","auth","content","workspace","staff","quiz","media","family","class","game","teacher"} else "other")
     db.add(Audit(actor_id=user.id, action=action, target=str(target)))
 
 

@@ -4,6 +4,8 @@ from time import perf_counter
 
 from fastapi import Depends, FastAPI, Request
 from app.api.routes import mount_v1
+from app.core import observability as obs
+from app.api.observability import router as ops_router
 from app.core.api_errors import install_errors, trace
 from app.schemas.api import ApiError, Live, Health
 from fastapi.responses import JSONResponse
@@ -35,11 +37,15 @@ install_errors(app)
 @app.middleware("http")
 async def request_timing(request, call_next):
     started = perf_counter()
+    token = obs.begin(trace(request))
     try:
-        response = await call_next(request)
-    except Exception as exc:
-        # Keep unexpected failures inside the CORS and security middleware.
-        response = await app.exception_handlers[Exception](request, exc)
+        try:
+            response = await call_next(request)
+        except Exception as exc:
+            response = await app.exception_handlers[Exception](request, exc)
+        obs.finish(request, response.status_code, perf_counter() - started)
+    finally:
+        obs.end(token)
     revision = os.getenv("RENDER_GIT_COMMIT") or os.getenv("WM_RELEASE_SHA", "")
     if request.url.path == "/api/health" and re.fullmatch(r"[0-9a-f]{40}", revision):
         response.headers["X-WeMath-Revision"] = revision
@@ -53,6 +59,9 @@ async def request_timing(request, call_next):
 
 install_security(app)
 mount_v1(app)
+app.include_router(ops_router)
+obs.privacy()
+obs.instrument(engine)
 
 
 @app.get("/", tags=["Operations"])

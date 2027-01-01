@@ -2,7 +2,7 @@ name: Production smoke
 on:
   workflow_dispatch:
   schedule:
-    - cron: '37 5 * * *'
+    - cron: '37 * * * *'
 permissions:
   contents: read
 jobs:
@@ -14,6 +14,6 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - run: python3 ops/release.py api
+      - run: python3 ops/monitor.py
         env:
           SERVICE_URL: ${{ vars.PRODUCTION_URL }}

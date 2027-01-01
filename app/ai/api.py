@@ -1,4 +1,5 @@
 
+from app.core.observability import outgoing
 from urllib.parse import urlsplit
 import re
 import httpx
@@ -104,6 +105,7 @@ async def forward_chat(data: AIChatRequest, role: AgentRole, db: Session, contex
 
     headers = {
         "X-WeMath-Secret": settings.N8N_WEBHOOK_SECRET,
+        **outgoing(),
     }
 
     try:

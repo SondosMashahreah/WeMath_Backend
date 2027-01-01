@@ -14,6 +14,7 @@ if make_url(settings.DATABASE_URL).get_backend_name() == "postgresql":
 engine = create_engine(
     settings.DATABASE_URL,
     pool_pre_ping=True,
+    hide_parameters=True,
     **pool_options,
 )
 
